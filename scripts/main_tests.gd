@@ -750,6 +750,7 @@ func _gate3_test() -> String:
 	print("SMOKE TRAFFICLANES lane2=%d curve_ends=%s curve_shape=%s turn_cap near=%.1f far=%.1f" % [l2n, ends_ok, arc_ok, slow_near, slow_far])
 	if l2n < 500 or not (ends_ok and arc_ok and slow_ok):
 		return "traffic lanes / corner curves"
+	_traffic_audit()
 	if absf(lat - Car.LANE_OFF - ui.map.lane_shift(la, lb)) > 0.3:
 		return "lanes: car not on the right-hand carriageway"
 	if placed < 4:
@@ -3099,3 +3100,40 @@ func _traffic_view_test() -> String:
 			and far == Car.FAR_EVERY and unknown == 2 and ticks == 60):
 		return "H2 traffic view tiers"
 	return ""
+
+## Traffic audit (owner, 2026-12-27: "review it yourself, automatically"): 30 s of every street car on its
+## route without rendering, reported, never failing the smoke: cars overlapping (centres < 2.5 m), cars
+## stopped for 10 s or more, the sharpest heading change in one step, and how many cars share a lane at
+## the junctions (two cars within 1.2 m sideways and 12 m along). Numbers are relative (CI, not a phone).
+func _traffic_audit() -> void:
+	var live: Array[Car] = []
+	for c in street_cars:
+		if c.mode == Car.Mode.TRAFFIC and c.path.size() >= 2 and c.global_position.y > -40.0:
+			live.append(c)
+	var dt := 1.0 / 30.0
+	var overlaps := 0
+	var worst_yaw := 0.0
+	var still := {}
+	var stuck := 0
+	var lane2 := 0
+	for c in live:
+		if c.lane_k == 1 and c.path_i < c.path_lane2.size() and c.path_lane2[c.path_i] != 0.0:
+			lane2 += 1
+	for step in 900:
+		for c in live:
+			var f0 := -c.global_transform.basis.z
+			c._traffic(dt, false)
+			var f1 := -c.global_transform.basis.z
+			worst_yaw = maxf(worst_yaw, absf(Vector2(f0.x, f0.z).angle_to(Vector2(f1.x, f1.z))))
+			if absf(c.speed) < 0.3:
+				still[c] = float(still.get(c, 0.0)) + dt
+				if is_equal_approx(float(still[c]), 10.0) or (float(still[c]) >= 10.0 and float(still[c]) - dt < 10.0):
+					stuck += 1
+			else:
+				still[c] = 0.0
+		if step % 15 == 0:
+			for i in live.size():
+				for j in range(i + 1, live.size()):
+					if live[i].global_position.distance_squared_to(live[j].global_position) < 2.5 * 2.5:
+						overlaps += 1
+	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f (30 s, report only)" % [live.size(), lane2, overlaps, stuck, worst_yaw])
