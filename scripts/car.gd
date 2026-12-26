@@ -40,6 +40,10 @@ const LANE_OFF := 2.6
 ## car keeps to the right-hand side; main.lane_shift); eased at SIDE_RATE m/s, -1 snaps on placement.
 var path_side := PackedFloat32Array()
 var _side := -1.0
+## Traffic pass (owner: "at junctions all cars come into one lane"): roads wide enough carry a second lane
+## (assets/map/lane2.json, tools/lane2.py); lane_k 1 drives path_lane2[i] metres further right (or left).
+var lane_k := 0
+var path_lane2 := PackedFloat32Array()
 const CORNER_M := 6.0   # 10cj task 13: corner blend length either side of a path node
 var _prev_d := Vector3.ZERO
 static var corner_blend := true   # off only in the smoke test, to measure the old jumps
@@ -1497,27 +1501,41 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	var d := _seg_dir(path_i)
 	if d == Vector3.ZERO:
 		return
-	var want := LANE_OFF + (path_side[path_i] if path_i < path_side.size() else 0.0)
+	var want := LANE_OFF + (path_side[path_i] if path_i < path_side.size() else 0.0) \
+		+ (path_lane2[path_i] * float(lane_k) if path_i < path_lane2.size() else 0.0)
 	_side = want if _side < 0.0 else move_toward(_side, want, SIDE_RATE * delta)
 	# Phase 10cj task 13 (owner: traffic sometimes jumps): the lane offset used to follow each leg's own
-	# normal, so at every corner the car jumped sideways (up to 3.7 m at a right angle) and snapped its
-	# heading. Within CORNER_M of a node the direction now blends half-way into the neighbouring leg, so
-	# offset and heading are continuous through the corner and into the next route.
+	# normal, so at every corner the car jumped sideways. Traffic pass (owner, 2026-12-27: "cars turn very
+	# artificially at junctions"): within CORNER_M of a node the car now drives a real curve, a quadratic
+	# Bezier from its lane on the leg in to its lane on the leg out, through the corner of the two lanes
+	# (their miter point), so it sweeps a wide left turn and a tight right turn instead of pivoting.
 	var dd := d
-	var r := minf(CORNER_M, seg * 0.5) if corner_blend else 0.0
+	var p := Vector3.INF
+	var r := minf(CORNER_M, seg * 0.45) if corner_blend else 0.0
 	if r > 0.01:
 		if path_s > seg - r and path_i + 1 < path.size() - 1:
 			var dn := _seg_dir(path_i + 1)
-			if dn != Vector3.ZERO:
+			var rn := minf(CORNER_M, path[path_i + 1].distance_to(path[path_i + 2]) * 0.45)
+			var cv := _corner(b, d, dn, r, rn, _side, (path_s - (seg - r)) / (r + rn))
+			if cv.size() == 2:
+				p = cv[0]
+				dd = cv[1]
+			elif dn != Vector3.ZERO:
 				dd = d.lerp(dn, 0.5 * smoothstep(seg - r, seg, path_s))
 		elif path_s < r:
 			var dp := _seg_dir(path_i - 1) if path_i > 0 else _prev_d
-			if dp != Vector3.ZERO:
+			var rp := minf(CORNER_M, path[path_i - 1].distance_to(a) * 0.45) if path_i > 0 else r
+			var cv := _corner(a, dp, d, rp, r, _side, (rp + path_s) / (rp + r))
+			if cv.size() == 2:
+				p = cv[0]
+				dd = cv[1]
+			elif dp != Vector3.ZERO:
 				dd = d.lerp(dp, 0.5 * (1.0 - smoothstep(0.0, r, path_s)))
 	if dd.length() < 0.05:
 		dd = d   # a U-turn: no blend
 	dd = dd.normalized()
-	var p := a.lerp(b, clampf(path_s / maxf(seg, 0.01), 0.0, 1.0)) + Vector3(-dd.z, 0, dd.x) * _side
+	if p == Vector3.INF:
+		p = a.lerp(b, clampf(path_s / maxf(seg, 0.01), 0.0, 1.0)) + Vector3(-dd.z, 0, dd.x) * _side
 	p.y = 0.0
 	var goal := Basis.looking_at(dd, Vector3.UP)
 	var k := clampf(delta * (2.0 + rejoin * 4.0), 0.0, 1.0)
@@ -1556,6 +1574,60 @@ func _light_cap() -> float:
 		return INF
 	return 0.0 if gap < 0.4 else sqrt(2.0 * LIGHT_DECEL * gap)
 
+## Traffic pass: the point and heading at u (0..1) of the curve round node n, from the lane on the leg in
+## (direction din, curve starting r_in before n) to the lane on the leg out (dout, ending r_out after n),
+## side metres right of the centre line. Empty for a missing leg or a turn sharper than about 135 degrees.
+static func _corner(n: Vector3, din: Vector3, dout: Vector3, r_in: float, r_out: float, side: float, u: float) -> Array:
+	if din == Vector3.ZERO or dout == Vector3.ZERO:
+		return []
+	var c := 1.0 + din.dot(dout)
+	if c < 0.3:
+		return []
+	var nin := Vector3(-din.z, 0, din.x)
+	var nout := Vector3(-dout.z, 0, dout.x)
+	var e := n - din * r_in + nin * side
+	var x := n + dout * r_out + nout * side
+	var m := n + (nin + nout) * (side / c)
+	if (m - e).dot(din) < 0.0 or (x - m).dot(dout) < 0.0:
+		return []   # the lanes' corner lies outside the curve's reach (a tight turn far from the centre line)
+	u = clampf(u, 0.0, 1.0)
+	var v := 1.0 - u
+	var pos := e * (v * v) + m * (2.0 * u * v) + x * (u * u)
+	var tg := (m - e) * v + (x - m) * u
+	tg.y = 0.0
+	if tg.length() < 0.001:
+		tg = din.lerp(dout, u)
+	return [pos, tg.normalized()]
+
+## Traffic pass: the speed this car may still drive for the next corners on its route (a 90-degree turn
+## is taken at TURN_V, a gentle bend near cruise), braking at TURN_DECEL; INF on a straight.
+const TURN_V := 5.0
+const TURN_DECEL := 2.5
+const TURN_LOOK := 35.0
+func _turn_cap() -> float:
+	if path.size() < 3 or path_i >= path.size() - 1:
+		return INF
+	var cap := INF
+	var dist := path[path_i].distance_to(path[path_i + 1]) - path_s
+	var i := path_i
+	while i + 1 < path.size() - 1 and dist < TURN_LOOK:
+		var d0 := _seg_dir(i)
+		var d1 := _seg_dir(i + 1)
+		if d0 != Vector3.ZERO and d1 != Vector3.ZERO:
+			var sharp := clampf((1.0 - d0.dot(d1)) * 1.4, 0.0, 1.0)   # 0 straight, 1 at about 75 degrees
+			if sharp > 0.08:
+				var v := lerpf(cruise, TURN_V, sharp)
+				cap = minf(cap, sqrt(v * v + 2.0 * TURN_DECEL * maxf(dist - CORNER_M * 0.5, 0.0)))
+		i += 1
+		dist += path[i].distance_to(path[i + 1])
+	# still in the curve just after a node
+	if path_s < CORNER_M and path_i > 0:
+		var dp := _seg_dir(path_i - 1)
+		var dc := _seg_dir(path_i)
+		if dp != Vector3.ZERO and dc != Vector3.ZERO:
+			cap = minf(cap, lerpf(cruise, TURN_V, clampf((1.0 - dp.dot(dc)) * 1.4, 0.0, 1.0)) + 1.0)
+	return cap
+
 ## Flat unit direction of path leg i (zero for a degenerate or missing leg).
 func _seg_dir(i: int) -> Vector3:
 	if i < 0 or i >= path.size() - 1:
@@ -1572,6 +1644,7 @@ func _traffic(delta: float, wheels := true) -> void:
 	if lead.x >= 0.0:
 		target = minf(cruise, lead.y + maxf(lead.x - QUEUE_GAP, 0.0) * 0.6) if lead.x > QUEUE_GAP else 0.0
 	target = minf(target, _light_cap())
+	target = minf(target, _turn_cap())   # traffic pass: slow down for corners
 	if pull_over:
 		target = 0.0
 	elif target < 0.5 and lead.x >= 0.0:

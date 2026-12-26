@@ -1095,12 +1095,16 @@ func _give_main_route(c: Car, from_id: int) -> bool:
 			continue
 		var route := PackedVector3Array()
 		var side := PackedFloat32Array()
+		var l2 := PackedFloat32Array()
 		for k in ids.size():
 			route.append(g.get_point_position(ids[k]))
 			if k > 0:
 				side.append(ui.map.lane_shift(ids[k - 1], ids[k]))
+				l2.append(ui.map.lane2(ids[k - 1], ids[k]))
 		c.path = route
 		c.path_side = side
+		c.path_lane2 = l2
+		c.lane_k = 0   # a bus keeps to the kerb lane
 		c.path_i = 0
 		c.path_s = 0.0
 		TrafficLights.plan(c, ids)
@@ -1193,12 +1197,16 @@ func _give_route(c: Car, from_id: int) -> bool:
 		return false
 	var route := PackedVector3Array()
 	var side := PackedFloat32Array()
+	var l2 := PackedFloat32Array()
 	for k in ids.size():
 		route.append(ui.map.astar.get_point_position(ids[k]))
 		if k > 0:
 			side.append(ui.map.lane_shift(ids[k - 1], ids[k]))
+			l2.append(ui.map.lane2(ids[k - 1], ids[k]))
 	c.path = route
 	c.path_side = side
+	c.path_lane2 = l2
+	c.lane_k = int(c.get_instance_id() % 2)   # traffic pass: about half the cars use the second lane where there is one
 	c.path_i = 0
 	c.path_s = 0.0
 	TrafficLights.plan(c, ids)   # task 11: the stop lines along it
@@ -2600,7 +2608,13 @@ func lead_ahead(c: Car) -> Vector3:
 			for t: Car in cell:
 				if t == c or (t.lane_grow != c.lane_grow and t.rejoin >= 1.0 and c.rejoin >= 1.0):
 					continue
-				var d := _ahead_dist(pos, fwd, t.global_position)
+				# traffic pass: a car in the next lane does not hold this one up (lanes are 3.2 m apart);
+				# close up (8 m) the old cone still counts, for a car ahead round a corner
+				var d := _block_dist(pos, fwd, t.global_position, 2.2)
+				if d < 0.0:
+					d = _ahead_dist(pos, fwd, t.global_position)
+					if d > 8.0:
+						d = -1.0
 				if d >= 0.0 and (best.x < 0.0 or d < best.x):
 					best = Vector3(d, maxf(t.speed, 0.0), 0.0)
 	return best

@@ -198,6 +198,10 @@ func _build_graph() -> void:
 		var ln: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/lanes.json", FileAccess.READ).get_as_text())
 		for e in ln["sides"]:
 			_lanes[int(e[0]) * 65536 + int(e[1])] = float(e[2])
+	if FileAccess.file_exists("res://assets/map/lane2.json"):
+		var l2: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/lane2.json", FileAccess.READ).get_as_text())
+		for e in l2["l2"]:
+			_lanes2[int(e[0]) * 65536 + int(e[1])] = float(e[2])
 			# Phase 10al: the divided avenues are drawn orange on the minimap (the reference's highways)
 			var pa: Array = pts[int(e[0])]
 			var pb: Array = pts[int(e[1])]
@@ -220,6 +224,11 @@ const HW_CELL := 200.0
 var _hw := {}                      # cell -> segment pairs of the divided avenues
 func lane_shift(a: int, b: int) -> float:
 	return _lanes.get(a * 65536 + b, 0.0)
+
+## Traffic pass: metres from the usual lane to the second lane of edge a->b (0: one lane; tools/lane2.py).
+var _lanes2 := {}
+func lane2(a: int, b: int) -> float:
+	return _lanes2.get(a * 65536 + b, 0.0)
 
 func target() -> Vector3:
 	return waypoint if waypoint != Vector3.INF else goal

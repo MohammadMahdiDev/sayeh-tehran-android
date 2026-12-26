@@ -712,6 +712,8 @@ func _gate3_test() -> String:
 	var pb: Vector3 = ui.map.astar.get_point_position(lb)
 	var keep_path := c0.path
 	var keep_side := c0.path_side
+	var keep_l2 := c0.path_lane2
+	c0.path_lane2 = PackedFloat32Array()
 	c0.path = PackedVector3Array([pa, pb])
 	c0.path_side = PackedFloat32Array([ui.map.lane_shift(la, lb)])
 	c0.path_i = 0
@@ -724,6 +726,30 @@ func _gate3_test() -> String:
 	print("LANES: %d shifts; car %.1f m right of its line (shift %.1f)" % [lk.size(), lat, ui.map.lane_shift(la, lb)])
 	c0.path = keep_path
 	c0.path_side = keep_side
+	c0.path_lane2 = keep_l2
+	# traffic pass: second lanes loaded; the curve round a right-angle corner meets both lanes, the inside
+	# (right) turn is tighter than the outside (left) one, and a car slows before a corner
+	var l2n: int = ui.map._lanes2.size()
+	var ce: Array = Car._corner(Vector3.ZERO, Vector3(0, 0, -1), Vector3(1, 0, 0), 6.0, 6.0, 2.6, 0.0)
+	var cx: Array = Car._corner(Vector3.ZERO, Vector3(0, 0, -1), Vector3(1, 0, 0), 6.0, 6.0, 2.6, 1.0)
+	var cm: Array = Car._corner(Vector3.ZERO, Vector3(0, 0, -1), Vector3(1, 0, 0), 6.0, 6.0, 2.6, 0.5)
+	var cl: Array = Car._corner(Vector3.ZERO, Vector3(0, 0, -1), Vector3(-1, 0, 0), 6.0, 6.0, 2.6, 0.5)
+	var ends_ok: bool = (ce[0] as Vector3).distance_to(Vector3(2.6, 0, 6.0)) < 0.01 and (cx[0] as Vector3).distance_to(Vector3(6.0, 0, 2.6)) < 0.01
+	var clx: Array = Car._corner(Vector3.ZERO, Vector3(0, 0, -1), Vector3(-1, 0, 0), 6.0, 6.0, 2.6, 1.0)
+	var arc_ok: bool = (cx[0] as Vector3).distance_to(ce[0]) < (clx[0] as Vector3).distance_to(ce[0]) and (cl[0] as Vector3).z < (cm[0] as Vector3).z and absf((cm[1] as Vector3).dot(Vector3(1, 0, -1).normalized()) - 1.0) < 0.05
+	var tc := Car.new()
+	tc.cruise = 11.0
+	tc.path = PackedVector3Array([Vector3(0, 0, 60), Vector3(0, 0, 0), Vector3(40, 0, 0)])
+	tc.path_i = 0
+	tc.path_s = 52.0
+	var slow_near := tc._turn_cap()
+	tc.path_s = 0.0
+	var slow_far := tc._turn_cap()
+	tc.free()
+	var slow_ok := slow_near < 9.0 and slow_far > slow_near
+	print("SMOKE TRAFFICLANES lane2=%d curve_ends=%s curve_shape=%s turn_cap near=%.1f far=%.1f" % [l2n, ends_ok, arc_ok, slow_near, slow_far])
+	if l2n < 500 or not (ends_ok and arc_ok and slow_ok):
+		return "traffic lanes / corner curves"
 	if absf(lat - Car.LANE_OFF - ui.map.lane_shift(la, lb)) > 0.3:
 		return "lanes: car not on the right-hand carriageway"
 	if placed < 4:
