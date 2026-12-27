@@ -44,6 +44,21 @@ var _side := -1.0
 ## (assets/map/lane2.json, tools/lane2.py); lane_k 1 drives path_lane2[i] metres further right (or left).
 var lane_k := 0
 var path_lane2 := PackedFloat32Array()
+## Review fix 1 (traffic): the lane on each leg (0 or 1). Before a turn the car takes the lane on the side
+## it turns to (left lane for a left turn, right lane for a right turn); elsewhere lane_k. Empty: lane_k.
+var path_lk := PackedByteArray()
+var _side_want := 0.0   # the lane offset the car is easing to (Main.lead_ahead widens its look while it changes lane)
+## Review fix 1: the car this one is queued behind (Main.lead_ahead), and whether it is held by a light
+## or by the player or a car left in the road (directly or through the queue), so the smoke audit can tell a red-light wait from a stuck car.
+var lead_car: Car = null
+var held_light := false
+var yielding := false   # Main.lead_ahead: this frame the car gives way at a junction
+var yield_t := 0.0   # seconds this car has been giving way at a junction (Main.lead_ahead: deadlock break)
+var _carry := Vector3.ZERO
+var _sfac := 1.0   # Review fix 1: route metres per metre driven on the current corner curve (a wide curve is longer than its legs)
+var _carry_new := false
+const CARRY_RATE := 6.0
+const YAW_RATE := 5.0   # rad/s: the most a street car turns per second (a U-turn no longer snaps round)
 const CORNER_M := 6.0   # 10cj task 13: corner blend length either side of a path node
 var _prev_d := Vector3.ZERO
 static var corner_blend := true   # off only in the smoke test, to measure the old jumps
@@ -1480,7 +1495,8 @@ func _physics_process_timed(delta: float) -> void:
 ## Street traffic (v9.4): along the route, kept LANE_OFF to the right of its centre line, turning
 ## smoothly at corners; at the end the world hands out the next route (or recycles the car).
 func _follow_path(delta: float, wheels: bool) -> void:
-	path_s += speed * delta
+	path_s += speed * delta * _sfac
+	_sfac = 1.0
 	while path_i < path.size() - 1:
 		var L := path[path_i].distance_to(path[path_i + 1])
 		if path_s < L:
@@ -1495,14 +1511,17 @@ func _follow_path(delta: float, wheels: bool) -> void:
 			return
 		path_i = mini(path_i, path.size() - 2)
 		_prev_d = last   # 10cj task 13: the new route's first corner blends with the old route's last leg
+		_carry_new = true
 	var a := path[path_i]
 	var b := path[path_i + 1]
 	var seg := a.distance_to(b)
 	var d := _seg_dir(path_i)
 	if d == Vector3.ZERO:
 		return
+	var lk := int(path_lk[path_i]) if path_lk.size() == path.size() - 1 and path_i < path_lk.size() else lane_k
 	var want := LANE_OFF + (path_side[path_i] if path_i < path_side.size() else 0.0) \
-		+ (path_lane2[path_i] * float(lane_k) if path_i < path_lane2.size() else 0.0)
+		+ (path_lane2[path_i] * float(lk) if path_i < path_lane2.size() else 0.0)
+	_side_want = want
 	_side = want if _side < 0.0 else move_toward(_side, want, SIDE_RATE * delta)
 	# Phase 10cj task 13 (owner: traffic sometimes jumps): the lane offset used to follow each leg's own
 	# normal, so at every corner the car jumped sideways. Traffic pass (owner, 2026-12-27: "cars turn very
@@ -1517,18 +1536,20 @@ func _follow_path(delta: float, wheels: bool) -> void:
 			var dn := _seg_dir(path_i + 1)
 			var rn := minf(CORNER_M, path[path_i + 1].distance_to(path[path_i + 2]) * 0.45)
 			var cv := _corner(b, d, dn, r, rn, _side, (path_s - (seg - r)) / (r + rn))
-			if cv.size() == 2:
+			if cv.size() == 3:
 				p = cv[0]
 				dd = cv[1]
+				_sfac = clampf((r + rn) / maxf(cv[2], 0.01), 0.3, 1.0)
 			elif dn != Vector3.ZERO:
 				dd = d.lerp(dn, 0.5 * smoothstep(seg - r, seg, path_s))
 		elif path_s < r:
 			var dp := _seg_dir(path_i - 1) if path_i > 0 else _prev_d
 			var rp := minf(CORNER_M, path[path_i - 1].distance_to(a) * 0.45) if path_i > 0 else r
 			var cv := _corner(a, dp, d, rp, r, _side, (rp + path_s) / (rp + r))
-			if cv.size() == 2:
+			if cv.size() == 3:
 				p = cv[0]
 				dd = cv[1]
+				_sfac = clampf((rp + r) / maxf(cv[2], 0.01), 0.3, 1.0)
 			elif dp != Vector3.ZERO:
 				dd = d.lerp(dp, 0.5 * (1.0 - smoothstep(0.0, r, path_s)))
 	if dd.length() < 0.05:
@@ -1537,14 +1558,32 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	if p == Vector3.INF:
 		p = a.lerp(b, clampf(path_s / maxf(seg, 0.01), 0.0, 1.0)) + Vector3(-dd.z, 0, dd.x) * _side
 	p.y = 0.0
+	# Review fix 1: a new route that turns off the old one starts on a different lane point; the gap is
+	# carried and closed at CARRY_RATE m/s so the car slides over instead of hopping
+	if _carry_new:
+		_carry_new = false
+		var g := global_position - p
+		g.y = 0.0
+		_carry = g if g.length() < 15.0 else Vector3.ZERO
+	if _carry != Vector3.ZERO:
+		p += _carry
+		_carry = _carry.move_toward(Vector3.ZERO, CARRY_RATE * delta)
 	var goal := Basis.looking_at(dd, Vector3.UP)
 	var k := clampf(delta * (2.0 + rejoin * 4.0), 0.0, 1.0)
+	var cur := global_transform.basis.orthonormalized()
+	# Review fix 1 (audit worst_yaw_step 0.52 rad in one 1/30 s step): the heading eases toward the lane's
+	# direction but never turns faster than YAW_RATE, so a U-turn or a new route swings round instead of snapping
+	var fc := -cur.z
+	var ang := absf(Vector2(fc.x, fc.z).angle_to(Vector2(dd.x, dd.z)))
+	var kk := k if rejoin < 1.0 else clampf(delta * 5.0, 0.0, 1.0)
+	if ang * kk > YAW_RATE * delta:
+		kk = YAW_RATE * delta / ang
 	if rejoin < 1.0:
 		rejoin = minf(rejoin + delta * 0.5, 1.0)
 		speed = minf(speed, 3.0 + rejoin * cruise)
-		global_transform = Transform3D(global_transform.basis.orthonormalized().slerp(goal, k), global_position.lerp(p, k))
+		global_transform = Transform3D(cur.slerp(goal, kk), global_position.lerp(p, k))
 	else:
-		global_transform = Transform3D(global_transform.basis.orthonormalized().slerp(goal, clampf(delta * 5.0, 0.0, 1.0)), p)
+		global_transform = Transform3D(cur.slerp(goal, kk), p)
 	if wheels:
 		_spin(delta)
 
@@ -1597,7 +1636,7 @@ static func _corner(n: Vector3, din: Vector3, dout: Vector3, r_in: float, r_out:
 	tg.y = 0.0
 	if tg.length() < 0.001:
 		tg = din.lerp(dout, u)
-	return [pos, tg.normalized()]
+	return [pos, tg.normalized(), ((m - e).length() + (x - m).length() + (x - e).length()) * 0.5]
 
 ## Traffic pass: the speed this car may still drive for the next corners on its route (a 90-degree turn
 ## is taken at TURN_V, a gentle bend near cruise), braking at TURN_DECEL; INF on a straight.
@@ -1628,6 +1667,21 @@ func _turn_cap() -> float:
 			cap = minf(cap, lerpf(cruise, TURN_V, clampf((1.0 - dp.dot(dc)) * 1.4, 0.0, 1.0)) + 1.0)
 	return cap
 
+## Review fix 1: the point `ahead` metres further along this car's route (in its first lane),
+## or INF past the route's end.
+func route_point(ahead: float) -> Vector3:
+	var i := path_i
+	var s := path_s + ahead
+	while i < path.size() - 1:
+		var L := path[i].distance_to(path[i + 1])
+		if s <= L:
+			var d := _seg_dir(i)
+			var off := LANE_OFF + (path_side[i] if i < path_side.size() else 0.0)
+			return path[i].lerp(path[i + 1], s / maxf(L, 0.01)) + Vector3(-d.z, 0, d.x) * off
+		s -= L
+		i += 1
+	return Vector3.INF
+
 ## Flat unit direction of path leg i (zero for a degenerate or missing leg).
 func _seg_dir(i: int) -> Vector3:
 	if i < 0 or i >= path.size() - 1:
@@ -1643,7 +1697,10 @@ func _traffic(delta: float, wheels := true) -> void:
 	var lead: Vector3 = world.lead_ahead(self) if world and world.has_method("lead_ahead") else Vector3(-1, 0, 0)
 	if lead.x >= 0.0:
 		target = minf(cruise, lead.y + maxf(lead.x - QUEUE_GAP, 0.0) * 0.6) if lead.x > QUEUE_GAP else 0.0
-	target = minf(target, _light_cap())
+	yield_t = yield_t + delta if yielding else 0.0
+	var lc := _light_cap()
+	held_light = lc < 0.5 or (lead.z > 0.5 and target < 0.5) or (lead_car != null and is_instance_valid(lead_car) and lead_car.held_light and target < 0.5)
+	target = minf(target, lc)
 	target = minf(target, _turn_cap())   # traffic pass: slow down for corners
 	if pull_over:
 		target = 0.0

@@ -1154,13 +1154,23 @@ func _update_special_traffic(delta: float) -> void:
 			continue
 		var main_only: bool = CarModels.traffic_rule(c.model).get("main_only", false)
 		var id := _main_point_near(pp, 110.0, 260.0) if main_only else _street_point_near(pp, 110.0, 260.0, true, view_dir)
-		var ok := id >= 0 and (_give_main_route(c, id) if main_only else _give_route(c, id))
+		var ok := id >= 0 and _spot_free(id) and (_give_main_route(c, id) if main_only else _give_route(c, id))
 		if ok:
 			c.global_position = c.path[0]
 			c._side = -1.0
 			c.speed = c.cruise
 			c.rejoin = 1.0
 			placed += 1
+
+## Review fix 1 (audit: two cars placed on the same route point drove inside each other): a street car is
+## placed at graph point id only when no traffic car is within SPOT_M of it.
+const SPOT_M := 9.0
+func _spot_free(id: int) -> bool:
+	var q := ui.map.astar.get_point_position(id)
+	for t in traffic:
+		if is_instance_valid(t) and t.mode == Car.Mode.TRAFFIC and t.global_position.distance_squared_to(q) < SPOT_M * SPOT_M:
+			return false
+	return true
 
 func _street_points() -> PackedInt64Array:
 	if _street_ids.is_empty() and ui.map.astar:
@@ -1188,11 +1198,22 @@ func _street_point_near(p: Vector3, lo: float, hi: float, busy := false, ahead :
 			spare = id
 	return spare
 
-func _give_route(c: Car, from_id: int) -> bool:
-	var to := _street_point_near(ui.map.astar.get_point_position(from_id), 250.0, 700.0)
-	if to < 0:
-		return false
-	var ids: PackedInt64Array = ui.map.astar.get_id_path(from_id, to)
+func _give_route(c: Car, from_id: int, back := Vector3.ZERO) -> bool:
+	var ids := PackedInt64Array()
+	# Review fix 1 (audit yaw steps): a car at the end of its route (back = its last heading) takes a new
+	# route that does not start by turning back the way it came, when one of a few tries gives one
+	for t in (4 if back != Vector3.ZERO else 1):
+		var to := _street_point_near(ui.map.astar.get_point_position(from_id), 250.0, 700.0)
+		if to < 0:
+			return false
+		ids = ui.map.astar.get_id_path(from_id, to)
+		if ids.size() < 2 or back == Vector3.ZERO:
+			break
+		var a := ui.map.astar.get_point_position(ids[0])
+		var b := ui.map.astar.get_point_position(ids[1])
+		var d := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+		if d.dot(back) > -0.5:
+			break
 	if ids.size() < 2:
 		return false
 	var route := PackedVector3Array()
@@ -1207,10 +1228,34 @@ func _give_route(c: Car, from_id: int) -> bool:
 	c.path_side = side
 	c.path_lane2 = l2
 	c.lane_k = int(c.get_instance_id() % 2)   # traffic pass: about half the cars use the second lane where there is one
+	c.path_lk = lane_plan(route, l2, c.lane_k)
 	c.path_i = 0
 	c.path_s = 0.0
 	TrafficLights.plan(c, ids)   # task 11: the stop lines along it
 	return true
+
+## Review fix 1 (owner: cars should turn left from the left lane and right from the right lane): the lane
+## (0 or 1) on each leg of a route. Where a leg has a second lane (lane2 != 0) and ends in a turn of more
+## than about 30 degrees, the car takes the lane on that side; lane2 < 0 puts lane 1 left of lane 0.
+static func lane_plan(route: PackedVector3Array, l2: PackedFloat32Array, base: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(maxi(route.size() - 1, 0))
+	out.fill(base)
+	for i in range(0, route.size() - 2):
+		if i >= l2.size() or l2[i] == 0.0:
+			continue
+		var d0 := Vector3(route[i + 1].x - route[i].x, 0, route[i + 1].z - route[i].z)
+		var d1 := Vector3(route[i + 2].x - route[i + 1].x, 0, route[i + 2].z - route[i + 1].z)
+		if d0.length() < 0.5 or d1.length() < 0.5:
+			continue
+		d0 = d0.normalized()
+		d1 = d1.normalized()
+		if d0.dot(d1) > 0.87:
+			continue   # straight on, or a gentle bend: keep the lane
+		var right := d0.cross(d1).y < 0.0
+		var left_is_1 := l2[i] < 0.0
+		out[i] = (0 if left_is_1 else 1) if right else (1 if left_is_1 else 0)
+	return out
 
 ## Car: called at the end of a route.
 func next_route(c: Car) -> void:
@@ -1221,7 +1266,7 @@ func next_route(c: Car) -> void:
 			c.path = PackedVector3Array()
 		return
 	var from := ui.map.astar.get_closest_point(c.global_position)
-	if not _give_route(c, from):
+	if not _give_route(c, from, -c.global_transform.basis.z):
 		c.path = PackedVector3Array()
 
 func _update_street_traffic(delta: float) -> void:
@@ -1251,7 +1296,7 @@ func _update_street_traffic(delta: float) -> void:
 			continue
 		if (far or c.path.size() < 2) and moved < 1:   # Phase 10af: one a tick (A* up to 0.7 ms each on CI)
 			var id := _street_point_near(pp, 110.0, 260.0, true, view_dir)
-			if id >= 0 and _give_route(c, id):
+			if id >= 0 and _spot_free(id) and _give_route(c, id):
 				c.global_position = c.path[0]
 				c._side = -1.0   # Phase 10z: placed straight into its lane
 				c.speed = c.cruise
@@ -2602,6 +2647,11 @@ func lead_ahead(c: Car) -> Vector3:
 	# of it for every car (O(n^2)); phone at Azadi showed cars ~5-7 ms/frame.
 	var cx := floori(pos.x / LEAD_M)
 	var cz := floori(pos.z / LEAD_M)
+	c.lead_car = null
+	var yielding := false
+	# Review fix 1: while the car eases into the other lane it looks over both lanes, so it does not merge
+	# into a car beside it
+	var hw := 2.2 + minf(absf(c._side - c._side_want), 1.6) if c._side >= 0.0 else 2.2
 	for gx in range(cx - 1, cx + 2):
 		for gz in range(cz - 1, cz + 2):
 			var cell: Array = _lead_grid.get(Vector2i(gx, gz), [])
@@ -2610,14 +2660,73 @@ func lead_ahead(c: Car) -> Vector3:
 					continue
 				# traffic pass: a car in the next lane does not hold this one up (lanes are 3.2 m apart);
 				# close up (8 m) the old cone still counts, for a car ahead round a corner
-				var d := _block_dist(pos, fwd, t.global_position, 2.2)
+				var d := _block_dist(pos, fwd, t.global_position, hw)
 				if d < 0.0:
 					d = _ahead_dist(pos, fwd, t.global_position)
 					if d > 8.0:
 						d = -1.0
+				if d < 0.0:
+					d = _give_way(c, t, fwd)
+					if d >= 0.0:
+						yielding = true
 				if d >= 0.0 and (best.x < 0.0 or d < best.x):
-					best = Vector3(d, maxf(t.speed, 0.0), 0.0)
+					best = Vector3(d, maxf(t.speed, 0.0) if not yielding else 0.0, 0.0)
+					c.lead_car = t
+	c.yielding = yielding
 	return best
+
+## Review fix 1 (audit: cars drove through each other at junctions without lights): the distance at which
+## c should treat t as a car standing in its way, or -1. Both routes are sampled 2..16 m ahead; where they
+## come within 2.8 m, the car farther from that point gives way, and at about the same distance the car
+## that has the other on its right gives way (the rule of the road). A car that has waited 4 s goes first
+## when the other waits too (by instance id, so two never both go or both wait). Cars on lit junctions
+## keep to their lights (a green car never waits for a red one: the red one stands at its line).
+const YIELD_LOOK := 16.0
+func _give_way(c: Car, t: Car, fwd: Vector3) -> float:
+	if c.path.size() < 2 or t.path.size() < 2:
+		return -1.0
+	var tf := -t.global_transform.basis.z
+	if fwd.x * tf.x + fwd.z * tf.z > 0.82:
+		return -1.0   # same direction: the lane rules above
+	var to := t.global_position - c.global_position
+	if to.x * to.x + to.z * to.z > 20.0 * 20.0:
+		return -1.0
+	var best_dc := INF
+	var best_dt := INF
+	var dc := 2.0
+	while dc <= YIELD_LOOK:
+		var pc := c.route_point(dc)
+		if pc == Vector3.INF:
+			break
+		var dt := 0.0
+		while dt <= YIELD_LOOK:
+			var pt := t.route_point(dt)
+			if pt == Vector3.INF:
+				break
+			if Vector2(pc.x - pt.x, pc.z - pt.z).length_squared() < 2.8 * 2.8 and dc + dt < best_dc + best_dt:
+				best_dc = dc
+				best_dt = dt
+			dt += 2.0
+		dc += 2.0
+	if best_dc == INF:
+		return -1.0
+	if t.held_light and absf(t.speed) < 0.5:
+		return -1.0   # t waits at its red light: no need to wait for it
+	var c_first := best_dc + 1.5 < best_dt
+	var t_first := best_dt + 1.5 < best_dc
+	if not c_first and not t_first:
+		if absf(fwd.x * tf.x + fwd.z * tf.z) < 0.5:
+			c_first = not (fwd.x * to.z - fwd.z * to.x > 0.0)   # crossing: give way to the car on the right
+		else:
+			c_first = c.get_instance_id() < t.get_instance_id()   # oncoming at the same moment: one goes
+	if not c_first and c.yield_t > 3.0 and absf(t.speed) < 0.5 and t.lead_car == c:
+		# both waiting for each other: when t only stands behind c (not giving way itself) c goes; when both
+		# give way, the lower instance id goes
+		c_first = not t.yielding or c.get_instance_id() < t.get_instance_id()
+	if c_first:
+		return -1.0
+	# stop about 4 m short of the meeting point: Car._traffic stops QUEUE_GAP short of a lead's distance
+	return Car.QUEUE_GAP + maxf(best_dc - 4.0, 0.0)
 
 var _lead_grid := {}
 var _lead_grid_frame := -1

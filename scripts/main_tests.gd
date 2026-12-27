@@ -747,10 +747,22 @@ func _gate3_test() -> String:
 	var slow_far := tc._turn_cap()
 	tc.free()
 	var slow_ok := slow_near < 9.0 and slow_far > slow_near
+	# Review fix 1: lane before a turn. North (-z) 40 m then right (+x) / left (-x); lane 1 left (l2 < 0) and right (l2 > 0)
+	var rt := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, -40), Vector3(30, 0, -40)])
+	var lt := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, -40), Vector3(-30, 0, -40)])
+	var neg := PackedFloat32Array([-3.2, -3.2])
+	var pos := PackedFloat32Array([3.2, 3.2])
+	var lp_ok := lane_plan(rt, neg, 1)[0] == 0 and lane_plan(lt, neg, 0)[0] == 1 \
+		and lane_plan(rt, pos, 0)[0] == 1 and lane_plan(lt, pos, 1)[0] == 0
+	print("SMOKE TRAFFICLANEPLAN right_turn_right_lane_left_turn_left_lane=%s" % lp_ok)
+	if not lp_ok:
+		return "traffic: lane before a turn is not on the turn's side"
 	print("SMOKE TRAFFICLANES lane2=%d curve_ends=%s curve_shape=%s turn_cap near=%.1f far=%.1f" % [l2n, ends_ok, arc_ok, slow_near, slow_far])
 	if l2n < 500 or not (ends_ok and arc_ok and slow_ok):
 		return "traffic lanes / corner curves"
-	_traffic_audit()
+	var ta := _traffic_audit()
+	if ta != "":
+		return ta
 	if absf(lat - Car.LANE_OFF - ui.map.lane_shift(la, lb)) > 0.3:
 		return "lanes: car not on the right-hand carriageway"
 	if placed < 4:
@@ -3105,7 +3117,11 @@ func _traffic_view_test() -> String:
 ## route without rendering, reported, never failing the smoke: cars overlapping (centres < 2.5 m), cars
 ## stopped for 10 s or more, the sharpest heading change in one step, and how many cars share a lane at
 ## the junctions (two cars within 1.2 m sideways and 12 m along). Numbers are relative (CI, not a phone).
-func _traffic_audit() -> void:
+## Review fix 1: the 30 s traffic audit is a pass/fail check (REVIEW_SCORE_FA: overlaps < 20,
+## stuck10s = 0, worst_yaw_step < 0.3). The loop steps the cars by hand, so it also steps what the game
+## steps each frame: the lights' clock and the lead grid (before, a frozen red light counted as stuck cars
+## and a stale grid hid the cars ahead). A car waiting at a red light, or queued behind one, is not stuck.
+func _traffic_audit() -> String:
 	var live: Array[Car] = []
 	for c in street_cars:
 		if c.mode == Car.Mode.TRAFFIC and c.path.size() >= 2 and c.global_position.y > -40.0:
@@ -3116,19 +3132,25 @@ func _traffic_audit() -> void:
 	var still := {}
 	var stuck := 0
 	var lane2 := 0
+	var yields := 0
 	for c in live:
 		if c.lane_k == 1 and c.path_i < c.path_lane2.size() and c.path_lane2[c.path_i] != 0.0:
 			lane2 += 1
 	for step in 900:
+		TrafficLights.clock = fposmod(TrafficLights.clock + dt, TrafficLights.CYCLE * 1000.0)
+		_lead_grid_frame = -1
 		for c in live:
 			var f0 := -c.global_transform.basis.z
 			c._traffic(dt, false)
 			var f1 := -c.global_transform.basis.z
 			worst_yaw = maxf(worst_yaw, absf(Vector2(f0.x, f0.z).angle_to(Vector2(f1.x, f1.z))))
-			if absf(c.speed) < 0.3:
+			if c.yield_t > 0.0:
+				yields += 1
+			if absf(c.speed) < 0.3 and not c.held_light:
 				still[c] = float(still.get(c, 0.0)) + dt
-				if is_equal_approx(float(still[c]), 10.0) or (float(still[c]) >= 10.0 and float(still[c]) - dt < 10.0):
+				if float(still[c]) >= 10.0 and float(still[c]) - dt < 10.0:
 					stuck += 1
+					print("TRAFFICAUDIT stuck %s at %s lead=%s yield_t=%.1f path=%d/%d turn_cap=%.1f pull=%s lead_d=%s" % [c.name, c.global_position, c.lead_car.name if c.lead_car else "-", c.yield_t, c.path_i, c.path.size(), c._turn_cap(), c.pull_over, lead_ahead(c)])
 			else:
 				still[c] = 0.0
 		if step % 15 == 0:
@@ -3136,4 +3158,11 @@ func _traffic_audit() -> void:
 				for j in range(i + 1, live.size()):
 					if live[i].global_position.distance_squared_to(live[j].global_position) < 2.5 * 2.5:
 						overlaps += 1
-	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f (30 s, report only)" % [live.size(), lane2, overlaps, stuck, worst_yaw])
+						if overlaps <= 6 or overlaps % 10 == 0:
+							var fi := -live[i].global_transform.basis.z
+							var fj := -live[j].global_transform.basis.z
+							print("TRAFFICAUDIT overlap t=%.1f %s %s at %s dot=%.2f v=%.1f/%.1f yield=%.1f/%.1f" % [step * dt, live[i].name, live[j].name, live[i].global_position, fi.dot(fj), live[i].speed, live[j].speed, live[i].yield_t, live[j].yield_t])
+	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f yield_steps=%d (30 s)" % [live.size(), lane2, overlaps, stuck, worst_yaw, yields])
+	if overlaps >= 20 or stuck > 0 or worst_yaw >= 0.3:
+		return "traffic audit: overlaps=%d stuck10s=%d worst_yaw_step=%.2f" % [overlaps, stuck, worst_yaw]
+	return ""
