@@ -1522,6 +1522,7 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	var want := LANE_OFF + (path_side[path_i] if path_i < path_side.size() else 0.0) \
 		+ (path_lane2[path_i] * float(lk) if path_i < path_lane2.size() else 0.0)
 	_side_want = want
+	var snap := _side < 0.0   # just placed: no hop check this frame
 	_side = want if _side < 0.0 else move_toward(_side, want, SIDE_RATE * delta)
 	# Phase 10cj task 13 (owner: traffic sometimes jumps): the lane offset used to follow each leg's own
 	# normal, so at every corner the car jumped sideways. Traffic pass (owner, 2026-12-27: "cars turn very
@@ -1568,6 +1569,15 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	if _carry != Vector3.ZERO:
 		p += _carry
 		_carry = _carry.move_toward(Vector3.ZERO, CARRY_RATE * delta)
+	# Review fix 1 (CI run 372: a 2.85 m hop the local runs never showed): any other gap between where the
+	# car is and where its lane says it should be, beyond this frame's travel, is carried the same way
+	if not snap and rejoin >= 1.0 and delta > 0.0:
+		var g2 := global_position - p
+		g2.y = 0.0
+		var gl := g2.length()
+		if gl > absf(speed) * delta + 0.25 and gl < 15.0:
+			_carry += g2
+			p += g2
 	var goal := Basis.looking_at(dd, Vector3.UP)
 	var k := clampf(delta * (2.0 + rejoin * 4.0), 0.0, 1.0)
 	var cur := global_transform.basis.orthonormalized()
