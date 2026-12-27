@@ -685,7 +685,14 @@ func _gate3_test() -> String:
 			var q0 := c0.global_position
 			var f0 := -c0.global_transform.basis.z
 			c0.speed = 11.0
+			var route_was := c0.path
 			c0._follow_path(1.0 / 30.0, false)
+			if c0.path.size() < 2 or route_was.size() < 2:
+				# Review fix 1: no route from here (the game's street update re-places such a car); not a hop
+				if c0.path.size() < 2:
+					next_route(c0)
+					c0._side = -1.0
+				continue
 			var step := Vector2(c0.global_position.x - q0.x, c0.global_position.z - q0.z).length()
 			worst = maxf(worst, step - 11.0 / 30.0)
 			var f1 := -c0.global_transform.basis.z
@@ -2632,6 +2639,11 @@ func _lights_test() -> String:
 		var c := cars2[q]
 		c.path = route
 		c.path_side = side
+		# Review fix 1: one lane for both (the lane arrays of the car's last route are cleared, or the
+		# second car could drive the other lane and never queue behind the first)
+		c.path_lane2 = PackedFloat32Array()
+		c.path_lk = PackedByteArray()
+		c.set_meta("test_hold", true)
 		TrafficLights.plan(c, ids)
 		c.path_i = 0
 		c.path_s = 0.0
@@ -2662,6 +2674,13 @@ func _lights_test() -> String:
 	var stopped := a.speed < 0.3 and a_gap >= -0.5 and a_gap <= 10.0
 	var queued := b.speed < 0.3 and q_gap < 12.0
 	var p_red := a.global_position
+	var _lb_name: String = str(b.lead_car.name) + ("(a)" if b.lead_car == a else "") if b.lead_car else "-"
+	var _lb_y := b.yielding
+	var _lb_yt := b.yield_t
+	var _lb_h := b.held_light
+	var _lb_pi := b.path_i
+	var _lb_d := lead_ahead(b)
+	var _lb_pos := b.global_position
 	var a_v := a.speed
 	var b_v := b.speed
 	TrafficLights.clock = fposmod(0.5 - TrafficLights.offsets[ji] + phase * TrafficLights.HALF, TrafficLights.CYCLE)
@@ -2673,12 +2692,14 @@ func _lights_test() -> String:
 		nj, TrafficLights.n_main, TrafficLights.n_side, TrafficLights.approaches.size(), lamps, lights.rebuild_us / 1000.0, ji, TrafficLights.kinds[ji],
 		red_state, a_gap, a_v, n, q_gap, b_v, green_state, moved])
 	for c in cars2:
+		c.remove_meta("test_hold")
 		c.path = PackedVector3Array()   # back to the street traffic's own routes
 	player.global_position = keep_pos
 	if TrafficLights.n_main < 30 or TrafficLights.n_side < 10 or lamps < 3:
 		return "lights: %d main, %d side junctions, %d lamps" % [TrafficLights.n_main, TrafficLights.n_side, lamps]
 	if not stopped or not queued or moved < 5.0:
-		return "lights: stopped=%s (%.1f m) queued=%s (%.1f m) moved on green %.1f m" % [stopped, a_gap, queued, q_gap, moved]
+		return "lights: stopped=%s (%.1f m) queued=%s (%.1f m) moved on green %.1f m (b: lead=%s yielding=%s yield_t=%.1f held=%s path=%d/%d lead_d=%s pos=%s; a pos=%s)" % [stopped, a_gap, queued, q_gap, moved,
+			_lb_name, _lb_y, _lb_yt, _lb_h, _lb_pi, b.path.size(), _lb_d, _lb_pos, p_red]
 	return ""
 
 ## Phase 10h smoke: walking up to a car parked along a street swaps in a real Car the button finds.

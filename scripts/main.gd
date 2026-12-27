@@ -315,6 +315,9 @@ func _ready() -> void:
 		elif a == "--bench":
 			await bench()
 			get_tree().quit(0)
+		elif a == "--draws":
+			await call("draws_report")
+			get_tree().quit(0)
 
 # ---------------------------------------------------------------- world setup
 
@@ -1279,8 +1282,8 @@ func _update_street_traffic(delta: float) -> void:
 	var moved := 0
 	for k in street_cars.size():
 		var c: Car = street_cars[k]
-		if c.mode != Car.Mode.TRAFFIC or c.knock != Vector3.ZERO:
-			continue
+		if c.mode != Car.Mode.TRAFFIC or c.knock != Vector3.ZERO or c.has_meta("test_hold"):
+			continue   # test_hold: a smoke test drives this car on its own route (never set in the game)
 		# Phase 10p: nearer ring (110-260 m, recycled past 320 m) so the streets in view are busier
 		var dist := Vector2(c.global_position.x - pp.x, c.global_position.z - pp.z).length()
 		var far := dist > 320.0
@@ -2657,6 +2660,12 @@ func lead_ahead(c: Car) -> Vector3:
 			var cell: Array = _lead_grid.get(Vector2i(gx, gz), [])
 			for t: Car in cell:
 				if t == c or (t.lane_grow != c.lane_grow and t.rejoin >= 1.0 and c.rejoin >= 1.0):
+					continue
+				# Review fix 1 (audit, third try): two stopped cars crossing at a junction can each be in the
+				# other's cone and wait for each other for ever; the lower instance id goes
+				if t.lead_car == c and absf(t.speed) < 0.5 and absf(c.speed) < 0.5 \
+						and c.get_instance_id() < t.get_instance_id() and not c.held_light and not t.held_light \
+						and fwd.dot(-t.global_transform.basis.z) < 0.82:
 					continue
 				# traffic pass: a car in the next lane does not hold this one up (lanes are 3.2 m apart);
 				# close up (8 m) the old cone still counts, for a car ahead round a corner

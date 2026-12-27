@@ -485,3 +485,28 @@ func _shots_map(dir: String) -> void:
 		await _save(dir, "39_bicycle_parked")
 	player.global_position = START_POS
 	streamer.stream_now(START_POS)
+
+
+## Review fix 2 (performance): real draw calls, for CI with a virtual screen (xvfb, GL Compatibility on
+## llvmpipe; the [bench] workflow step). The low level (what the owner's phone picks on auto) at the
+## owner's three phone spots: Azadi Square (spawn), Eram Park and Ekbatan; Profiler.report prints the
+## colour/shadow/HUD draws and each group's share. Same counts as the phone's draw line up to the driver;
+## frame times on llvmpipe mean nothing. No screenshot is written.
+const DRAW_SPOTS := [["azadi", Vector3.INF], ["eram", Vector3(-1433.3, 0, -733.3)], ["ekbatan", Vector3(-915, 0, -155.8)]]
+func draws_report() -> void:
+	Engine.max_fps = 60
+	if phase == Phase.TITLE:
+		_start()
+	ui.message.text = ""
+	for lv in [1, 3]:
+		apply_quality(lv)
+		for sp in DRAW_SPOTS:
+			var at: Vector3 = START_POS if sp[1] == Vector3.INF else sp[1]
+			streamer.stream_now(at)
+			player.global_position = at + Vector3(0, 0.5, 0)
+			player.yaw = _yaw_to(at, START_POS if sp[1] != Vector3.INF else MILAD_POS)
+			player.pitch = 0.02
+			await _wait(90)
+			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", lv == 1)
+			for l in out.split("\n"):
+				print("BENCH " + l)

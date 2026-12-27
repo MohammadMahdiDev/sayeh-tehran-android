@@ -52,6 +52,7 @@ var _side_want := 0.0   # the lane offset the car is easing to (Main.lead_ahead 
 ## or by the player or a car left in the road (directly or through the queue), so the smoke audit can tell a red-light wait from a stuck car.
 var lead_car: Car = null
 var held_light := false
+var street_car := false   # Review fix 1: has driven a street route (never the Azadi ring code after)
 var yielding := false   # Main.lead_ahead: this frame the car gives way at a junction
 var yield_t := 0.0   # seconds this car has been giving way at a junction (Main.lead_ahead: deadlock break)
 var _carry := Vector3.ZERO
@@ -1523,6 +1524,9 @@ func _follow_path(delta: float, wheels: bool) -> void:
 		+ (path_lane2[path_i] * float(lk) if path_i < path_lane2.size() else 0.0)
 	_side_want = want
 	var snap := _side < 0.0   # just placed: no hop check this frame
+	if snap:
+		_carry = Vector3.ZERO   # placed: nothing to carry from where it was (smoke: a 216 m carry)
+		_carry_new = false
 	_side = want if _side < 0.0 else move_toward(_side, want, SIDE_RATE * delta)
 	# Phase 10cj task 13 (owner: traffic sometimes jumps): the lane offset used to follow each leg's own
 	# normal, so at every corner the car jumped sideways. Traffic pass (owner, 2026-12-27: "cars turn very
@@ -1575,7 +1579,7 @@ func _follow_path(delta: float, wheels: bool) -> void:
 		var g2 := global_position - p
 		g2.y = 0.0
 		var gl := g2.length()
-		if gl > absf(speed) * delta + 0.25 and gl < 15.0:
+		if gl > absf(speed) * delta + 0.25 and gl < 15.0 and (_carry + g2).length() < 15.0:
 			_carry += g2
 			p += g2
 	var goal := Basis.looking_at(dd, Vector3.UP)
@@ -1724,7 +1728,14 @@ func _traffic(delta: float, wheels := true) -> void:
 				honk()
 	speed = move_toward(speed, target, (ACCEL if target > speed else (PULL_DECEL if pull_over else BRAKE)) * delta)
 	if path.size() >= 2:
+		street_car = true
 		_follow_path(delta, wheels)
+		return
+	if street_car:
+		# Review fix 1 (audit, third try: a 1.18 rad step at x 1099): a street car whose next route failed
+		# used to fall into the Azadi ring code below and jump there; it now waits where it is until the
+		# world gives it a route again (Main._update_street_traffic re-routes cars without one)
+		speed = 0.0
 		return
 	if rejoin < 1.0:
 		# after a shove: continue from where the car ended up, then ease back into the lane
