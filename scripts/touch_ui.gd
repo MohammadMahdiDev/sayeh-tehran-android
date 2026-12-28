@@ -240,7 +240,8 @@ func _ready() -> void:
 	_add_button("steer_r", "", Vector2(290, -115), 150, true, 0.0, 0.32)
 	_add_button("gas", "", Vector2(-110, -160), 116, false, 200)
 	_add_button("brake", "", Vector2(-255, -120), 116, false, 130)
-	_add_button("horn", "", Vector2(-300, -265), 84)
+	_add_button("horn", "", Vector2(-420, -370), 84)   # H8: inside the tools fold
+	_add_button("tools", "", Vector2(-300, -265), 84)   # H8: radio, horn, camera and reset fold into this one button
 	_add_button("hbrake", "", Vector2(-400, -110), 92)   # 10bh: handbrake, left of the brake pedal
 	_add_button("cam", "دوربین", Vector2(110, -270), 84, true)
 	_add_button("reset", "برگرداندن\nماشین", Vector2(230, -270), 96, true)
@@ -284,16 +285,38 @@ func _label(f: Font, size: int, align: HorizontalAlignment) -> Label:
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
-const DRIVE := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "cam", "reset", "radio"]
+const DRIVE := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "cam", "reset", "radio", "tools"]
 var drive_mode := false
+## H8: the buttons that open from the tools button (same shared button mesh, no draw of their own).
+## The fold closes by itself after TOOLS_CLOSE_S without a press, and when Arash leaves the car.
+const TOOLS := ["horn", "cam", "reset", "radio"]
+const TOOLS_CLOSE_S := 5.0
+var tools_open := false
+var _tools_t := 0.0
+
+func _drive_visible(id: String) -> bool:
+	if steer_slider and id in ["steer_l", "steer_r"]:
+		return false
+	if id in TOOLS:
+		return tools_open
+	return true
+
+func set_tools_open(v: bool) -> void:
+	tools_open = v
+	_tools_t = 0.0
+	if drive_mode:
+		for id in TOOLS:
+			buttons[id].visible = v
 
 ## In a car: GTA-style steering arrows bottom-left, gas and brake pedals bottom-right.
 func set_drive_mode(v: bool) -> void:
 	if v == drive_mode:
 		return
 	drive_mode = v
+	if not v:
+		tools_open = false
 	for id in DRIVE:
-		buttons[id].visible = v and not (steer_slider and id in ["steer_l", "steer_r"])
+		buttons[id].visible = v and _drive_visible(id)
 	buttons["fire"].visible = not v and fire_allowed
 	buttons["jump"].visible = not v
 	buttons["sprint"].visible = not v
@@ -598,7 +621,7 @@ static func _round_rect(verts: PackedVector2Array, cols: PackedColorArray, r: Re
 
 ## Phase 10g (task 4, part 1): every round button but the mission ones (fire, action) is an icon drawn
 ## in this one mesh, our own simple shapes (nothing copied): no label, so fewer HUD draw calls.
-const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause"]
+const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
 const GOLD := Color(0.74, 0.62, 0.40)   # the minimap's matte gold rim (Minimap.C_GOLD)
 const ICON_TINT := {"steer_l": Color(1, 1, 1, 0.55), "steer_r": Color(1, 1, 1, 0.55),
 	"gas": Color(0.35, 0.95, 0.55, 0.75), "brake": Color(1.0, 0.38, 0.32, 0.75), "hbrake": Color(1.0, 0.55, 0.30, 0.8), "horn": Color(1.0, 0.85, 0.35, 0.7),
@@ -738,6 +761,10 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 				var p1 := c + d * s * 0.28
 				_tri(verts, cols, p0 - n * s * 0.05, p1 - n * s * 0.035, p1 + n * s * 0.035, col)
 				_tri(verts, cols, p0 - n * s * 0.05, p1 + n * s * 0.035, p0 + n * s * 0.05, col)
+		"tools":
+			# H8: the tools fold, three dots in a row
+			for k in 3:
+				_disc(verts, cols, c + Vector2(s * (-0.17 + 0.17 * k), 0.0), s * 0.06, col, 10)
 		"radio":
 			# a radio: box, speaker disc, dial bar, antenna
 			_quad(verts, cols, Rect2(c + Vector2(-s * 0.26, -s * 0.10), Vector2(s * 0.52, s * 0.30)), Color(col.r, col.g, col.b, col.a * 0.35))
@@ -806,6 +833,10 @@ func _check_btn_bg() -> void:
 		btn_bg.queue_redraw()
 
 func _process_timed(_d: float) -> void:
+	if tools_open and held.is_empty():
+		_tools_t += _d
+		if _tools_t > TOOLS_CLOSE_S:
+			set_tools_open(false)
 	_check_btn_bg()
 	if wallet_lbl and wallet_lbl.visible and Progress.changed:   # only after the title, never during loading
 		Progress.changed = false
@@ -893,6 +924,12 @@ func _input(event: InputEvent) -> void:
 			if b == "map":   # 10be: the same full map the minimap opens
 				map.open_full(true)
 				return
+			if b == "tools":   # H8: open or close the fold
+				Sfx.play(self, "ui-click", -10.0)
+				set_tools_open(not tools_open)
+				return
+			if b in TOOLS:
+				_tools_t = 0.0
 			if b == "pause":   # 10be: game time stops; F3: the separate pause menu, «ادامه» resumes
 				show_pause(true)
 				return
@@ -1027,7 +1064,7 @@ func _apply_layout() -> void:
 func set_drive_mode_refresh() -> void:
 	if drive_mode:
 		for id in DRIVE:
-			buttons[id].visible = not (steer_slider and id in ["steer_l", "steer_r"])
+			buttons[id].visible = _drive_visible(id)
 
 func _load_settings() -> void:
 	var cf := ConfigFile.new()
