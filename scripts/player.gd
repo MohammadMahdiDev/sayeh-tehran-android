@@ -69,9 +69,11 @@ func setup(p_ui: TouchUI) -> void:
 
 func _physics_process_timed(delta: float) -> void:
 	if down_t > 0.0:
+		_hv = Vector3.ZERO
 		_down(delta)
 		return
 	if busy > 0.0:
+		_hv = Vector3.ZERO
 		_transition(0.0 if hold else delta)
 		return
 	var look := ui.take_look() if ui else Vector2.ZERO
@@ -81,6 +83,7 @@ func _physics_process_timed(delta: float) -> void:
 	pitch = clampf(pitch - look.y * 0.004, -1.1, 0.35)
 	var mv := ui.read_move() if ui else Vector2.ZERO
 	if car:
+		_hv = Vector3.ZERO
 		var thr := -mv.y
 		var steer := mv.x
 		if bot:
@@ -137,7 +140,10 @@ func _physics_process_timed(delta: float) -> void:
 		var spd := WALK * clampf(amount / 0.6, 0.45, 1.0) if amount < 0.75 else RUN
 		if sprinting:
 			spd = SPRINT
-		var horiz := wish.normalized() * spd if amount > 0.12 else Vector3.ZERO
+		# review stage 3: walking starts and stops smoothly (was instant): the ground velocity eases to the
+		# stick's speed, faster when slowing down than when setting off
+		var horiz := walk_step(_hv, wish.normalized() * spd if amount > 0.12 else Vector3.ZERO, delta)
+		_hv = horiz
 		velocity.x = horiz.x
 		velocity.z = horiz.z
 		if is_on_floor():
@@ -201,10 +207,21 @@ func _physics_process_timed(delta: float) -> void:
 		cam.v_offset = 0.0
 
 var shake := 0.0
+var _hv := Vector3.ZERO   # review stage 3: eased ground velocity on foot
+const WALK_ACCEL := 9.0    # m/s^2 setting off (walk speed in about 0.3 s)
+const WALK_DECEL := 16.0   # m/s^2 stopping
+static func walk_step(hv: Vector3, target: Vector3, delta: float) -> Vector3:
+	var a := WALK_DECEL if target.length() < hv.length() - 0.01 else WALK_ACCEL
+	return hv.move_toward(target, a * delta)
+
+## review stage 3: camera shake grows with the impact (square of the closing speed): a tap barely
+## moves the camera, a hard crash shakes it like before (0.45 at about 26 m/s).
+static func shake_for(strength: float) -> float:
+	return clampf(0.04 + strength * strength / 1650.0, 0.04, 0.45)
 var bot := false   # benchmark auto-driver (main.bench)
 
 func _on_crash(strength: float) -> void:
-	shake = maxf(shake, clampf(strength / 26.0, 0.08, 0.4))   # v8: gentler (owner: too violent)
+	shake = maxf(shake, shake_for(strength))   # v8: gentler (owner: too violent); review 3: by impact
 	# Phase 10cj 4b: the 9f hit-stop (the world frozen for 60 ms on a hard hit) is gone: on the phone it
 	# read as a lag right at the moment of the crash (owner, build 297)
 	# Phase 9a: a hard hit on a motorbike throws the rider off; a light one does not (owner)

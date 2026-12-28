@@ -1876,7 +1876,7 @@ func _smoke() -> void:
 	ui.objective.visible = obj_vis
 	ui.message.text = msg_was
 	ui.message.visible = msg_vis
-	if culled != 8 or not masked or ht.drawn != shown + rich_shown or shown < 4 or rich_shown != 3 or groups > 2:
+	if culled != 9 or not masked or ht.drawn != shown + rich_shown or shown < 4 or rich_shown != 3 or groups > 2:
 		print("SMOKE FAIL: hud text")
 		get_tree().quit(1)
 		return
@@ -1895,6 +1895,31 @@ func _smoke() -> void:
 	print("SMOKE CARFAR models=%d tris_before=%d after=%d ratio=%.2f shadow_body_m=%.0f" % [cf_models, cf_before, cf_after, cf_ratio, CarModels.SHADOW_BODY_M])
 	if cf_models == 0 or cf_before == 0 or cf_ratio > 0.8:
 		print("SMOKE FAIL: car far LOD")
+		get_tree().quit(1)
+		return
+	# review stage 3: feedback. Shake grows with the impact, walking eases in and out, "+money" pops up
+	# in the HUD's Regular 20 glyph group (no new group).
+	var sh_ok: bool = Player.shake_for(4.0) < 0.06 and Player.shake_for(12.0) < Player.shake_for(20.0) and Player.shake_for(40.0) <= 0.45
+	var hv := Vector3.ZERO
+	var t_walk := 0.0
+	while hv.length() < Player.WALK - 0.01 and t_walk < 2.0:
+		hv = Player.walk_step(hv, Vector3(Player.WALK, 0, 0), 1.0 / 60.0)
+		t_walk += 1.0 / 60.0
+	var t_stop := 0.0
+	while hv.length() > 0.01 and t_stop < 2.0:
+		hv = Player.walk_step(hv, Vector3.ZERO, 1.0 / 60.0)
+		t_stop += 1.0 / 60.0
+	var walk_ok := t_walk > 0.15 and t_walk < 0.6 and t_stop > 0.08 and t_stop < 0.4
+	ui.pop_money(25)
+	ui._process_timed(0.1)
+	ht.refresh()
+	await _wait(2)
+	var pop_ok: bool = ui.money_pop.visible and ui.money_pop.text.begins_with("+") and ht.groups() <= 2
+	ui._process_timed(2.0)
+	var pop_gone: bool = not ui.money_pop.visible
+	print("SMOKE FEEDBACK shake4=%.3f shake20=%.3f walk_in=%.2fs walk_out=%.2fs pop=%s pop_gone=%s groups=%d" % [Player.shake_for(4.0), Player.shake_for(20.0), t_walk, t_stop, pop_ok, pop_gone, ht.groups()])
+	if not (sh_ok and walk_ok and pop_ok and pop_gone):
+		print("SMOKE FAIL: feedback")
 		get_tree().quit(1)
 		return
 	# Phase 10an: compass and speedometer. West (heading +90 degrees) at 20 m/s must read W / 72 km/h,

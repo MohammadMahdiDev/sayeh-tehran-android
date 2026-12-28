@@ -39,6 +39,24 @@ var clock_lbl: Label    # Phase 10h: the game clock over the minimap
 var level_lbl: Label    # Phase 10be: top bar level number
 var rep_lbl: Label      # Phase 10be: top bar reputation
 var hud_text: HudText   # B1
+var money_pop: Label    # review stage 3
+var _pop_t := 0.0
+var _last_money := -1
+const POP_TIME := 1.6
+
+## review stage 3: shows "+N" (Persian digits) rising beside the coins for POP_TIME seconds.
+func pop_money(k: int) -> void:
+	if money_pop == null or k <= 0:
+		return
+	money_pop.text = "+" + Progress.fa_num(k)
+	_pop_t = POP_TIME
+	money_pop.visible = true
+	_place_pop()
+
+func _place_pop() -> void:
+	var t := 1.0 - _pop_t / POP_TIME
+	money_pop.position = TOP_COIN_TEXT + Vector2(0, 34.0 + 18.0 * (1.0 - t))
+	money_pop.modulate.a = clampf(minf(t / 0.12, _pop_t / 0.5), 0.0, 1.0)
 var _paused := false    # Phase 10be: the pause button stopped game time
 const TOP_BAR := Rect2(16, 14, 420, 48)
 const TOP_AVATAR := Vector2(40, 38)
@@ -188,7 +206,17 @@ func _ready() -> void:
 	hud_text = HudText.new()   # B1: draws the five labels above in two canvas draws
 	hud_text.name = "HudText"
 	hud_text.setup(font_r, [timer_lbl, wallet_lbl, level_lbl, rep_lbl, clock_lbl] as Array[Label])
-	hud_text.add_rich([objective, message, fps_lbl] as Array[Label])   # review 2d: these three too
+	# review stage 3: "+money" popup next to the coins; Regular 20 with outline 6 like the top bar, drawn by
+	# HudText in the same glyph group (no new HUD draw call)
+	money_pop = _label(font_r, 20, HORIZONTAL_ALIGNMENT_LEFT)
+	money_pop.add_theme_constant_override("outline_size", 6)
+	money_pop.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	money_pop.add_theme_color_override("font_color", Color(0.55, 1.0, 0.45))
+	money_pop.text_direction = Control.TEXT_DIRECTION_LTR
+	money_pop.size = Vector2(120, 28)
+	money_pop.visible = false
+	root.add_child(money_pop)
+	hud_text.add_rich([objective, message, fps_lbl, money_pop] as Array[Label])   # review 2d: these too
 	root.add_child(hud_text)
 	# v8 stage 5a: minimap (tap = full map)
 	map = Minimap.new()
@@ -770,6 +798,9 @@ func _process_timed(_d: float) -> void:
 	_check_btn_bg()
 	if wallet_lbl and wallet_lbl.visible and Progress.changed:   # only after the title, never during loading
 		Progress.changed = false
+		if _last_money >= 0 and Progress.money > _last_money:
+			pop_money(Progress.money - _last_money)
+		_last_money = Progress.money
 		wallet_lbl.text = Progress.fa_num(Progress.money)
 		level_lbl.text = Progress.fa_num(Progress.level())
 		rep_lbl.text = Progress.fa_num(Progress.rep)
@@ -780,6 +811,10 @@ func _process_timed(_d: float) -> void:
 		_area_t = maxf(_area_t - _d, 0.0)
 		area_lbl.modulate.a = clampf(minf((4.0 - _area_t) / 0.6, _area_t / 0.9), 0.0, 1.0)
 	area_lbl.visible = _area_t > 0.0   # B1: a faded-out area name is not drawn at all
+	if _pop_t > 0.0:
+		_pop_t = maxf(_pop_t - _d, 0.0)
+		_place_pop()
+		money_pop.visible = _pop_t > 0.0
 	if hud_text:
 		hud_text.refresh()
 	Profiler.on = fps_lbl.visible or Profiler.force   # Phase 10aa: per-part script timing only while the stats line shows (or BENCH)

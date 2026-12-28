@@ -43,7 +43,7 @@ func refresh() -> void:
 	var s := ""
 	for l in labels + rich:
 		if l.is_visible_in_tree() and l.text != "":
-			s += "%s|%s|%s;" % [l.text, l.global_position, l.size]
+			s += "%s|%s|%s|%.2f;" % [l.text, l.global_position, l.size, l.modulate.a]
 	if s != _sig:
 		_sig = s
 		queue_redraw()
@@ -60,7 +60,7 @@ func _items() -> Array:
 		if l.vertical_alignment == VERTICAL_ALIGNMENT_CENTER:
 			y = r.position.y + (r.size.y - h) * 0.5 + asc
 		var p := Vector2(r.position.x, y) - global_position
-		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0), font, SIZE, OUTLINE, OUTLINE_COL, false, 0])
+		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0), font, SIZE, OUTLINE, OUTLINE_COL, false, 0, Color(1, 1, 1)])
 	for l in rich:
 		if not (l.is_visible_in_tree() and l.text != ""):
 			continue
@@ -71,8 +71,13 @@ func _items() -> Array:
 		if l.autowrap_mode != TextServer.AUTOWRAP_OFF:
 			brk |= TextServer.BREAK_WORD_BOUND
 		var p := Vector2(r.position.x, r.position.y + f.get_ascent(fs)) - global_position
+		var al := l.modulate.a
+		var oc: Color = l.get_theme_color("font_outline_color")
+		oc.a *= al
+		var fc: Color = l.get_theme_color("font_color")
+		fc.a *= al
 		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0), f, fs,
-			l.get_theme_constant("outline_size"), l.get_theme_color("font_outline_color"), true, brk])
+			l.get_theme_constant("outline_size"), oc, true, brk, fc])
 	# group by glyph texture so the renderer batches each group into one draw
 	out.sort_custom(func(a, b):
 		var ia: int = a[4].get_instance_id()
@@ -89,11 +94,11 @@ func _text(it: Array, outline: bool) -> void:
 		if outline:
 			draw_multiline_string_outline(it[4], it[0], it[1], it[2], it[3], it[5], -1, it[6], it[7], it[9])
 		else:
-			draw_multiline_string(it[4], it[0], it[1], it[2], it[3], it[5], -1, Color(1, 1, 1), it[9])
+			draw_multiline_string(it[4], it[0], it[1], it[2], it[3], it[5], -1, it[10], it[9])
 	elif outline:
 		draw_string_outline(it[4], it[0], it[1], it[2], it[3], it[5], it[6], it[7])
 	else:
-		draw_string(it[4], it[0], it[1], it[2], it[3], it[5], Color(1, 1, 1))
+		draw_string(it[4], it[0], it[1], it[2], it[3], it[5], it[10])
 
 ## glyph-texture groups among the shown texts (smoke and bench: about two draws per group)
 func groups() -> int:
