@@ -1583,23 +1583,89 @@ func _tutor_begin() -> void:
 func _tutor_tick(delta: float) -> void:
 	if tutor_step < 1:
 		return
+	_tutor_arrow_update()   # H9: every frame, so the ground arrow keeps up with Arash
 	_tutor_t -= delta
 	if _tutor_t > 0.0:
 		return
 	_tutor_t = 0.5
 	var st := tutor_step_for(player.car != null, missions.active(), Progress.is_done(TUTOR_FIRST))
+	ui.pulse_id = "car" if st == 1 else ""   # H9: the «سوار» button pulses while it is the next step
 	if st == tutor_step:
 		return
 	tutor_step = st
 	if st == 0:
 		say("آموزش تمام شد. حالا شهر مال توست.", 3.0)
-		if OS.get_cmdline_user_args().is_empty():
-			var cf := ConfigFile.new()
-			cf.load(TouchUI.SETTINGS_PATH)
-			cf.set_value("progress", "tutorial_done", true)
-			cf.save(TouchUI.SETTINGS_PATH)
+		_tutor_end()
 	else:
+		ui.set_button_visible("tskip", true)
 		say(TUTOR_LINES[st], 6.0)
+
+## H9: the practical tutorial: besides the line, the button to press pulses and a gold arrow on the
+## ground, a few metres ahead of Arash, points at where to go (the first order's blue mark, then the
+## yellow goal). The «رد آموزش» button ends it; either way it is not shown again.
+var tutor_arrow: MeshInstance3D
+
+func _tutor_end() -> void:
+	tutor_step = 0
+	ui.pulse_id = ""
+	ui.set_button_visible("tskip", false)
+	if tutor_arrow:
+		tutor_arrow.visible = false
+	if OS.get_cmdline_user_args().is_empty():
+		var cf := ConfigFile.new()
+		cf.load(TouchUI.SETTINGS_PATH)
+		cf.set_value("progress", "tutorial_done", true)
+		cf.save(TouchUI.SETTINGS_PATH)
+
+## Where the arrow points for the step shown, or INF (step 1 points at the button instead).
+func _tutor_target() -> Vector3:
+	if tutor_step == 3:
+		return missions.goal()
+	if tutor_step == 2:
+		for i in missions.DEFS.size():
+			if missions.DEFS[i]["id"] == TUTOR_FIRST:
+				return missions.starts[i].global_position
+	return Vector3.INF
+
+static func tutor_arrow_mesh() -> ArrayMesh:
+	# a flat arrow lying on the ground, pointing along -Z: a 0.5 m wide shaft and a 1.3 m wide head
+	var v := PackedVector3Array([
+		Vector3(-0.25, 0, 0.9), Vector3(0.25, 0, 0.9), Vector3(0.25, 0, -0.2),
+		Vector3(-0.25, 0, 0.9), Vector3(0.25, 0, -0.2), Vector3(-0.25, 0, -0.2),
+		Vector3(-0.65, 0, -0.2), Vector3(0.65, 0, -0.2), Vector3(0, 0, -1.2)])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(1.0, 0.8, 0.2)
+	m.surface_set_material(0, mat)
+	return m
+
+func _tutor_arrow_update() -> void:
+	var to := _tutor_target() if tutor_step >= 1 else Vector3.INF
+	if to == Vector3.INF:
+		if tutor_arrow:
+			tutor_arrow.visible = false
+		return
+	if tutor_arrow == null:
+		tutor_arrow = MeshInstance3D.new()
+		tutor_arrow.mesh = tutor_arrow_mesh()
+		tutor_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(tutor_arrow)
+	var base: Vector3 = player.car.global_position if player.car else player.global_position
+	var d := Vector3(to.x - base.x, 0.0, to.z - base.z)
+	if d.length() < 8.0:   # close enough: the mark itself shows the way
+		tutor_arrow.visible = false
+		return
+	d = d.normalized()
+	var ahead := 6.0 if player.car else 2.5
+	tutor_arrow.visible = true
+	tutor_arrow.global_transform = Transform3D(Basis.looking_at(d, Vector3.UP), base + d * ahead + Vector3(0, 0.12, 0))
+	tutor_arrow.scale = Vector3.ONE * (1.6 if player.car else 1.0)
 
 func _process_timed(delta: float) -> void:
 	_dynamic_scale(delta)
@@ -2331,6 +2397,10 @@ func _on_button(id: String) -> void:
 		Sfx.play(self, "ui-click", -10.0)
 	if id.begins_with("garage_"):
 		garage_press(id.substr(7))
+		return
+	if id == "tskip":   # H9
+		if tutor_step >= 1:
+			_tutor_end()
 		return
 	if id == "quit_game":   # F3: «ذخیره و خروج» in the pause menu (the smoke test only counts it)
 		quit_presses += 1

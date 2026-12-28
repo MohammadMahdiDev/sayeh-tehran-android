@@ -79,6 +79,9 @@ var btn_bg: Control
 const HudGauges := preload("res://scripts/hud_gauges.gd")
 var gauges: Control        # Phase 10an: compass strip and speedometer, one mesh (scripts/hud_gauges.gd)
 var btn_styles := {}       # id -> StyleBoxFlat drawn by btn_bg
+## review H9: the button the practical tutorial points at gets a pulsing gold ring (in the shared
+## button mesh, no draw call of its own); "" for none.
+var pulse_id := ""
 var _bg_sig := -1
 var _bg_mesh: ArrayMesh
 
@@ -248,6 +251,8 @@ func _ready() -> void:
 	# v9.4 on foot, GTA style: jump above the fire button's left, sprint held under the thumb
 	_add_button("jump", "پرش", Vector2(-300, -250), 92)
 	_add_button("sprint", "دویدن", Vector2(-450, -130), 92)
+	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
+	buttons["tskip"].visible = false
 	for id in DRIVE:
 		buttons[id].visible = false
 	set_button_visible("action", false)
@@ -521,6 +526,10 @@ func _draw_btn_bg() -> void:
 				_round_rect(verts, cols, r.grow(-4.0), maxf(rad - 4.0, 0.0), 3.0, Color(0, 0, 0, 0), Color(tint.r, tint.g, tint.b, 0.9))
 			if ICONS.has(id):
 				_icon(verts, cols, _icon_key(id), r, Color(1, 1, 1, 0.95 if down else 0.82))
+			if id == pulse_id:
+				var ph := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
+				var g := 4.0 + 10.0 * ph
+				_round_rect(verts, cols, r.grow(g), rad + g, 4.0, Color(0, 0, 0, 0), Color(1.0, 0.82, 0.25, 0.95 - 0.6 * ph))
 	if wallet_lbl and wallet_lbl.visible:
 		_top_bar(verts, cols)
 	if verts.is_empty():
@@ -790,6 +799,8 @@ func _check_btn_bg() -> void:
 		sig = sig * 31 + (1 if p.is_visible_in_tree() else 0) + (2 if is_held(id) else 0)
 		if p.is_visible_in_tree():
 			sig = sig * 31 + hash(p.global_position) + hash(p.size)
+	if pulse_id != "":
+		sig = sig * 31 + Time.get_ticks_msec() / 50   # H9: the ring pulses (redrawn 20 times a second)
 	if sig != _bg_sig:
 		_bg_sig = sig
 		btn_bg.queue_redraw()

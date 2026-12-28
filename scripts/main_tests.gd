@@ -1196,6 +1196,21 @@ func _tutor_test() -> String:
 	_tutor_t = 0.0
 	_tutor_tick(0.1)
 	var live_ok := tutor_step == (2 if player.car else 1)
+	# H9: the button to press pulses (step 1), the ground arrow points at the target (step 2), and the
+	# skip button ends it and hides both
+	var pulse_ok := ui.pulse_id == ("" if player.car else "car") and ui.buttons["tskip"].visible
+	tutor_step = 2
+	_tutor_arrow_update()
+	var tgt := _tutor_target()
+	var arrow_ok := tgt != Vector3.INF and tutor_arrow != null
+	if arrow_ok and tutor_arrow.visible:
+		var fwd := -tutor_arrow.global_transform.basis.z
+		var base: Vector3 = player.car.global_position if player.car else player.global_position
+		var want := Vector3(tgt.x - base.x, 0, tgt.z - base.z).normalized()
+		arrow_ok = Vector2(fwd.x, fwd.z).normalized().dot(Vector2(want.x, want.z)) > 0.98
+	_on_button("tskip")
+	var skip_ok := tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and not tutor_arrow.visible
+	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
 	tutor_step = s0
 	var f0 := Progress.flags.duplicate()
 	Progress.flags.erase("px")
@@ -1208,7 +1223,7 @@ func _tutor_test() -> String:
 	var round_ok := Progress.from_dict(d) and saved_pos().distance_to(here) < 0.2
 	Progress.flags = f0
 	print("SMOKE TUTOR steps=%s live=%s (step %s) old_save_no_pos=%s pos_kept=%s save_roundtrip=%s" % [steps_ok, live_ok, (2 if player.car else 1), old_ok, kept, round_ok])
-	if not (steps_ok and live_ok and old_ok and kept and round_ok):
+	if not (steps_ok and live_ok and old_ok and kept and round_ok and pulse_ok and arrow_ok and skip_ok):
 		return "tutorial/continue"
 	return ""
 
