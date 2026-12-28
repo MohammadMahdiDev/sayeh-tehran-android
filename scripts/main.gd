@@ -2702,21 +2702,21 @@ func _give_way(c: Car, t: Car, fwd: Vector3) -> float:
 		return -1.0
 	var best_dc := INF
 	var best_dt := INF
-	var dc := 2.0
-	while dc <= YIELD_LOOK:
-		var pc := c.route_point(dc)
-		if pc == Vector3.INF:
-			break
-		var dt := 0.0
-		while dt <= YIELD_LOOK:
-			var pt := t.route_point(dt)
+	# Review stage 2b: each car's route points are worked out once per physics frame (Car.route_samples)
+	var cs := c.route_samples(YIELD_LOOK)
+	var ts := t.route_samples(YIELD_LOOK)
+	var tp0 := t.route_point(0.0)   # dt = 0 (route_samples starts at 2 m)
+	for ic in cs.size():
+		var pc := cs[ic]
+		var dc := 2.0 + 2.0 * ic
+		for it in ts.size() + 1:
+			var pt := tp0 if it == 0 else ts[it - 1]
 			if pt == Vector3.INF:
-				break
+				continue
+			var dt := 2.0 * it
 			if Vector2(pc.x - pt.x, pc.z - pt.z).length_squared() < 2.8 * 2.8 and dc + dt < best_dc + best_dt:
 				best_dc = dc
 				best_dt = dt
-			dt += 2.0
-		dc += 2.0
 	if best_dc == INF:
 		return -1.0
 	if t.held_light and absf(t.speed) < 0.5:

@@ -173,6 +173,7 @@ const FAR_EVERY := 30   # v9.5 A2: beyond MID_M (out of sight) a traffic car mov
 ## Physics stays at 60 ticks: Godot 4.3 has no 3D physics interpolation (added in 4.4), so 30 ticks
 ## would show as judder and change the player's handling (docs/AUDIT_FA.md, stage H).
 const BEHIND_EVERY := 6
+const NEAR_VIEW_M := 25.0   # review stage 2b
 const VIEW_DOT := 0.17
 static var focus_fwd := Vector3.ZERO   # camera heading, set by the world with focus (zero: unknown)
 
@@ -187,7 +188,8 @@ static func out_of_view(pos: Vector3) -> bool:
 static func tier_every(pos: Vector3) -> int:
 	var d2 := pos.distance_squared_to(focus)
 	if d2 < NEAR_M * NEAR_M:
-		return 1
+		# Review stage 2b: a car 25..60 m away outside the camera's view steps every 2nd frame
+		return 2 if d2 > NEAR_VIEW_M * NEAR_VIEW_M and out_of_view(pos) else 1
 	var every := 2 if d2 < MID_M * MID_M else (6 if d2 < OUTER_M * OUTER_M else FAR_EVERY)
 	if every < BEHIND_EVERY and out_of_view(pos):
 		return BEHIND_EVERY
@@ -1710,6 +1712,26 @@ func route_point(ahead: float) -> Vector3:
 		s -= L
 		i += 1
 	return Vector3.INF
+
+## Review stage 2b (phone at Azadi: cars script 10.8 ms): the route points 2, 4 .. YIELD_LOOK m ahead,
+## worked out once per position on the route and shared by every give-way check against this car (it used to
+## walk the route 72 times per pair of cars). Stops at the route's end, as route_point does.
+var _rs_key: Array = []
+var _rs: PackedVector3Array = []
+func route_samples(look: float) -> PackedVector3Array:
+	# keyed by where the car is on its route (not the frame: the smoke audit steps traffic by hand)
+	var key := [path_i, path_s, path.size(), path_side.size(), path[0] if path.size() > 0 else Vector3.ZERO, path[path.size() - 1] if path.size() > 0 else Vector3.ZERO]
+	if key != _rs_key:
+		_rs_key = key
+		_rs.clear()
+		var d := 2.0
+		while d <= look:
+			var p := route_point(d)
+			if p == Vector3.INF:
+				break
+			_rs.append(p)
+			d += 2.0
+	return _rs
 
 ## Flat unit direction of path leg i (zero for a degenerate or missing leg).
 func _seg_dir(i: int) -> Vector3:
