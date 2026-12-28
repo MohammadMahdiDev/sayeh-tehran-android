@@ -514,6 +514,21 @@ func draws_report() -> void:
 			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", true)
 			for l in out.split("\n"):
 				print("BENCH " + l)
+	# Review stage 2d: the owner's phone showed HUD 23 draws beside a taxi with its talk open (15 otherwise).
+	# The same HUD state at the spawn on low (objective and message lines, the get-in and action buttons),
+	# with each HUD child's share, to find the 8 extra draws before cutting them.
+	apply_quality(1)
+	streamer.stream_now(START_POS)
+	player.global_position = START_POS + Vector3(0, 0.5, 0)
+	ui.objective.text = "کنار مسافر بایست تا سوار شود."
+	ui.message.text = "مسافر: آقا تا میدان انقلاب می‌روید؟"
+	ui.set_button_visible("car", true)
+	ui.set_button_visible("action", true)
+	await _wait(60)
+	var talk: String = await Profiler.report(self, "draws_hudtalk_low", "", false)
+	for l in talk.split("\n"):
+		print("BENCH " + l)
+	ui.message.text = ""
 
 ## Review stage 2a: street cars whose collision shape is on (in the physics world) right now.
 func _traffic_shapes() -> int:
