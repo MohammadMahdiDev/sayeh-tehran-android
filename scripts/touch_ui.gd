@@ -506,7 +506,7 @@ func show_title(v: bool) -> void:
 	if not v:
 		credits_box.visible = false
 	for id in buttons:
-		buttons[id].visible = not v and id != "action" and not DRIVE.has(id)
+		buttons[id].visible = not v and id != "action" and id != "double_tip" and not DRIVE.has(id)   # H10 (b): double tip only after a paid job with Store on
 	objective.visible = not v
 	timer_lbl.visible = not v
 	wallet_lbl.visible = not v
@@ -877,14 +877,14 @@ func _process_timed(_d: float) -> void:
 				RenderingServer.viewport_set_measure_render_time(vp, true)
 				_measuring = true
 			var d := Profiler.draws(get_viewport())
-			fps_lbl.text = "FPS %d  %.1f ms  max %.0f  draw %d (3D+shadow %d, HUD %d)  tris %dk  res %.2f  %s\ncpu: worst frame/s (process+draw) %.1f  physics %.1f  render %.1f ms\nscript ms/frame: %s" % [
+			fps_lbl.text = "FPS %d  %.1f ms  max %.0f  draw %d (3D+shadow %d, HUD %d)  tris %dk  res %.2f  %s\ncpu: worst frame/s (process+draw) %.1f  physics %.1f  render %.1f ms\nscript ms/frame: %s\n%s" % [
 				Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), _max_dt * 1000.0,
 				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), d[0] + d[1], d[2],
 				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
 				get_viewport().scaling_3d_scale, mem_text(),
 				Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 				Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
-				RenderingServer.viewport_get_measured_render_time_cpu(vp), Profiler.part_line()]
+				RenderingServer.viewport_get_measured_render_time_cpu(vp), Profiler.part_line(), Analytics.line()]   # H10 (c)
 			_max_dt = 0.0
 	if title_box.visible:
 		var h := title_box.get_node("Hint") as Label
