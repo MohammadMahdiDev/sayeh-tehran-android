@@ -132,8 +132,8 @@ SHOWCASE=false و لاگ خاموش | keystore مخفی | versionCode | آیکو
 - [x] H3 (کامیت 8147f3e، ران ۳۵۷ سبز، [bench]؛ اسموک TEXIMPORT و GROUNDMIPS) بافت: ETC2 انتخابی فقط با تنظیمات import. فایل‌های .import تازه (لازم برای H3، بی PNG تازه): assets/tex/muse_asphalt_diff/nor و muse_sidewalk_diff/nor (ETC2 با mipmap و ۱۰۲۴ پیکسل)؛ facade_0 تا facade_3 و muse_brick_diff/nor و muse_travertine_diff/nor (ETC2 با mipmap و سقف ۵۱۲). تغییر در .import موجود: grey_plaster_diff/nor (ETC2 با mipmap و سقف ۵۱۲). نقشه‌های نرمال RGB می‌مانند (compress/normal_map=2)، چون شیدرهای ground و facade هر سه کانال را می‌خوانند. بقیهٔ بافت‌ها (ماشین، آدم، props و بافت‌های استخراج‌شده از GLB) همان WebP پیش‌فرض‌اند. **APK: ‏۸۱٫۴۱ → ۸۳٫۷۱ مگ** (زیر ۱۰۰، پس سقف ۲۵۶ لازم نشد). MeshKit بافت ETC2 دارای mipmap را دیگر decode نمی‌کند: ۸ بافت mipmap را از import می‌گیرند و ۱ بافت (چمن) هنوز هنگام بار. خط آمار دیباگ حالا «RAM … MB  VRAM … MB (tex …)» دارد (OS.get_static_memory_usage و RENDER_VIDEO_MEM_USED/RENDER_TEXTURE_MEM_USED؛ در CI بی GPU، VRAM صفر است). باقی‌مانده: بافت‌های سازه داخل GLBهای assets/buildings هنگام import استخراج می‌شوند. نامشان فقط در CI معلوم است و افزودن PNG استخراج‌شده ممنوع است، پس در این کار نبودند. حجمشان کوچک است (هر GLB زیر ۳۰۰ کیلوبایت). بافت‌های models_v2 از قبل ETC2 بودند.
 - [ ] H4 وضوح تصویر (نوبت بعد)
 - [ ] H5 مأموریت‌های پیک با متغیر (نوبت بعد)
-- [ ] H6 برگشت روزانه (نوبت بعد)
-- [ ] H7 پیشرفت و ارتقای موتور (نوبت بعد)
+- [x] H6 برگشت روزانه: 3c9bf14 (+ اصلاح تست 72aeba4، ران 389؛ SMOKE PROGRESS4): روز ۱ ‏۴۰ هزار تومان، +۲۰ در هر روز پیاپی تا روز ۷. روی گوشی تست نشده.
+- [x] H7 ارتقای موتور: 3c9bf14 (ران 389): سه سطح در گاراژ، ۱۵/۳۰/۴۵٪ قیمت، هر سطح +۸٪ شتاب (Car.tune)؛ top_kmh دست نخورد. روی گوشی تست نشده.
 - [ ] H8 رابط کاربری (نوبت بعد)
 - [ ] H9 آموزش عملی (نوبت بعد)
 - [ ] H10 معماری و آمادگی درآمد (نوبت بعد)

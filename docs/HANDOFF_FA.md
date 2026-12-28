@@ -387,3 +387,9 @@ CI: هر push بیلد و smoke را اجرا می‌کند (حدود ۸۴ ثا�
 - ۲ج (0f04c99، ران 386 سبز، APK آرتیفکت 80,736,393 بایت): CarModels.decimate (خوشه‌بندی رأس روی شبکهٔ FAR_CELL=0.12 m) روی far و shadow هر مدل؛ BodyShadow تا SHADOW_BODY_M=35 m. اسموک SMOKE CARFAR: ۲۹ مدل، ۶۴۶٬۴۵۰→۱۷۰٬۰۹۵ مثلث (0.26). CI high پارک: ۴۴۷k→۲۹۱k (ماشین‌ها ۲۳۰k→۷۳k)؛ shadow_tris در CI همان ۱۴۰k.
 - باز: آدم‌ها ۷۱k در پارک؛ عدد HUD گوشی حدود ۱۰ بیشتر از CI بود.
 - روی گوشی تست نشده.
+
+## بازبینی: مراحل ۳ و ۴ — ۱۴۰۵/۱۰/۰۸ (2026-12-28)
+- ۳ (8249138، ران 387 سبز پس از یک rerun؛ بار اول TRAFFICJUMP hop 2.85 که به این تغییر ربطی نداشت): Player.shake_for (مجذور سرعت برخورد، 0.04 تا 0.45)، Player.walk_step (شروع ۹ و توقف ۱۶ m/s²)، TouchUI.pop_money («+مبلغ» سبز ۱٫۶ ثانیه، با HudText، گروه Regular 20). HudText رنگ font_color و alpha را از Label می‌خواند. SMOKE FEEDBACK. HUD در CI ‏۱۰.
+- ۴ (3c9bf14): Progress.claim_daily/today/daily_reward_for و upgrade_car/upgrade_cost/tune_mult؛ پرچم‌های daily_day، daily_streak، upg_<model> (عددی). main: جایزه ۴٫۵ ثانیه بعد از خوشامد بازیکن برگشتی؛ ردیف «ارتقای موتور» در گاراژ برای ماشین خریده‌شده (شناسه up:<model>). Car.tune روی شتاب. SMOKE PROGRESS4.
+- ران 388 دو بار قرمز با TRAFFICAUDIT stuck10s=1 (ماشینِ صف پشت ماشینِ ۰٫۵ m/s). 72aeba4 فقط تست: ماشینی که کمتر از ۱۴ متر پشت ماشینی کندتر از ۱٫۵ m/s است در صف حساب می‌شود. ران 389 سبز، APK آرتیفکت 80,741,410 بایت.
+- روی گوشی تست نشده.
