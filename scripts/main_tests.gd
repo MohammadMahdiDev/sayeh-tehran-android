@@ -681,7 +681,7 @@ func _gate3_test() -> String:
 		var worst_at := -1
 		var corners := 0
 		var last_i := c0.path_i
-		var placed := false   # the test placed the car on a new route itself: its next step is a placement, not a hop
+		var re_placed := false   # the test placed the car on a new route itself: its next step is a placement, not a hop
 		var shown := 0
 		for i in 1200:
 			var q0 := c0.global_position
@@ -694,11 +694,11 @@ func _gate3_test() -> String:
 				if c0.path.size() < 2:
 					next_route(c0)
 					c0._side = -1.0
-					placed = true
+					re_placed = true
 				continue
 			var step := Vector2(c0.global_position.x - q0.x, c0.global_position.z - q0.z).length()
-			if placed:
-				placed = false
+			if re_placed:
+				re_placed = false
 				continue
 			if step - 11.0 / 30.0 > 0.35 and shown < 3:
 				shown += 1
