@@ -173,6 +173,8 @@ var _tick := 0
 ## decides to skip, it notes how many more ticks it will skip; those ticks only add up the time and return.
 ## shove(), take_hit() and a mode change clear it.
 var _skip_left := 0
+var _last_pf := -1   # Phase 2f: the drawn frame of this car's last street step
+static var coalesced_steps := 0   # Phase 2f: bench, steps put off to the next drawn frame
 static var skipped_frames := 0   # Phase 10aq: bench, frames the fast path skipped
 const FAR_EVERY := 30   # v9.5 A2: beyond MID_M (out of sight) a traffic car moves every 30th frame
 
@@ -1518,6 +1520,16 @@ func _physics_process_timed(delta: float) -> void:
 			_skip_left = (every - 1 - _tick % every) % every
 		return
 	var near := d2 < COLLIDE_M * COLLIDE_M
+	# Phase 2f: below 60 FPS the engine runs 2+ physics ticks per drawn frame (owner's phone at Azadi: ~30 FPS).
+	# A street car with no collision shape (not near before or after this step) moves at most once per drawn
+	# frame; a second step in the same frame is put off to the next tick (the time adds up in _acc), so what
+	# is drawn is the same. Near cars (collision on) still step every tick.
+	var pf := Engine.get_process_frames()
+	if not near and not _near and pf == _last_pf:
+		_tick -= 1   # the next tick lands on this same step
+		coalesced_steps += 1
+		return
+	_last_pf = pf
 	if near != _near:
 		_near = near
 		_update_collision()
