@@ -1922,6 +1922,37 @@ func _smoke() -> void:
 		print("SMOKE FAIL: feedback")
 		get_tree().quit(1)
 		return
+	# review stage 4: daily reward streak and engine upgrades (on a copy of the progress, restored after)
+	var keep_p: Dictionary = Progress.to_dict().duplicate(true)
+	var d0 := Progress.today()
+	Progress.flags.erase("daily_day")
+	Progress.flags.erase("daily_streak")
+	var r1: Array = Progress.claim_daily(d0)
+	var r1b: Array = Progress.claim_daily(d0)
+	var r2: Array = Progress.claim_daily(d0 + 1)
+	var r3: Array = Progress.claim_daily(d0 + 3)
+	var daily_ok: bool = r1 == [40, 1] and int(r1b[0]) == 0 and r2 == [60, 2] and r3 == [40, 1]
+	Progress.flags["own_pride"] = true
+	Progress.flags.erase("upg_pride")
+	Progress.money = 100000
+	var costs := []
+	var ups := []
+	for i in 4:
+		costs.append(Progress.upgrade_cost("pride"))
+		ups.append(Progress.upgrade_car("pride"))
+	var up_ok: bool = ups == ["", "", "", "max"] and Progress.upgrade_level("pride") == 3 \
+		and absf(Progress.tune_mult("pride") - 1.24) < 0.001 and costs[0] == 150 and costs[2] == 450 \
+		and Progress.upgrade_car("tara") == "not_owned"
+	var rows_up := 0
+	for row in garage_rows():
+		if String(row[0]).begins_with("up:"):
+			rows_up += 1
+	Progress.from_dict(keep_p)
+	print("SMOKE PROGRESS4 daily=%s upgrades=%s costs=%s garage_upgrade_rows=%d" % [daily_ok, up_ok, costs, rows_up])
+	if not (daily_ok and up_ok and rows_up == 1):
+		print("SMOKE FAIL: daily reward or upgrades")
+		get_tree().quit(1)
+		return
 	# Phase 10an: compass and speedometer. West (heading +90 degrees) at 20 m/s must read W / 72 km/h,
 	# and the whole of it is one mesh (one HUD draw call).
 	var gg = ui.gauges

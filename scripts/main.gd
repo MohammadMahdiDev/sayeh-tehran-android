@@ -1430,12 +1430,30 @@ func garage_rows() -> Array:
 		var m: String = r["model"]
 		if Progress.owns(m):
 			out.append([m, "%s: مال توست، تحویل بگیر" % r["fa"], true])
+			# review stage 4: engine upgrade of an owned car
+			var lv := Progress.upgrade_level(m)
+			if lv >= Progress.UPG_MAX:
+				out.append(["up:" + m, "موتور %s: کامل ارتقا یافته" % r["fa"], false])
+			else:
+				var uc := Progress.upgrade_cost(m)
+				out.append(["up:" + m, "ارتقای موتور %s (سطح %s از %s): %s هزار تومان" % [r["fa"], Progress.fa_num(lv + 1), Progress.fa_num(Progress.UPG_MAX), Progress.fa_num(uc)], Progress.money >= uc])
 		else:
 			var ok: bool = Progress.money >= int(r["price"]) and Progress.rep >= int(r["rep"])
 			out.append([m, "%s: %s هزار تومان، اعتبار %s+" % [r["fa"], Progress.fa_num(int(r["price"])), Progress.fa_num(int(r["rep"]))], ok])
 	return out
 
 func garage_press(model: String) -> void:
+	if model.begins_with("up:"):
+		var m := model.substr(3)
+		var why := Progress.upgrade_car(m)
+		if why == "money":
+			say("پولت برای ارتقای موتور کافی نیست.", 2.5)
+		elif why == "":
+			Progress.save()
+			if is_instance_valid(owned_car) and owned_car.model == m:
+				owned_car.tune = Progress.tune_mult(m)
+			say("موتور %s یک سطح قوی‌تر شد؛ شتابش بیشتر است." % Progress.garage_row(m)["fa"], 3.0)
+		return
 	if not Progress.owns(model):
 		var why := Progress.buy_car(model)
 		if why == "rep":
@@ -1459,6 +1477,7 @@ func release_car(model: String) -> Car:
 	var c := Car.new()
 	add_child(c)
 	c.setup(model, CarModels.PAINTS[0])
+	c.tune = Progress.tune_mult(model)   # review stage 4
 	c.global_transform = Transform3D(Basis.looking_at(Vector3(1, 0, 0), Vector3.UP), OWNED_POS)
 	c.world = self
 	c.damaged.connect(_on_damaged.bind(c))
@@ -2338,6 +2357,13 @@ func _on_button(id: String) -> void:
 				else:
 					say("تو «آرش» هستی، پیک جوانی که می‌خواهد شرکت پیک خودش را راه بیندازد. از کارهای کوچک شروع کن.", 5.5)
 				_start_free()
+				# review stage 4 (H6): the daily reward for a returning player after the welcome line; a new
+				# game only records the day (the streak starts tomorrow)
+				var dr := Progress.claim_daily(Progress.today(), had)
+				if int(dr[0]) > 0:
+					Progress.save()
+					get_tree().create_timer(4.5).timeout.connect(func():
+						say("جایزهٔ روزانه، روز %s: %s هزار تومان. فردا هم بیا!" % [Progress.fa_num(int(dr[1])), Progress.fa_num(int(dr[0]))], 4.0))
 				if OS.get_cmdline_user_args().is_empty():
 					get_tree().create_timer(6.0).timeout.connect(_tutor_begin)   # C3: after the welcome line
 		"car":

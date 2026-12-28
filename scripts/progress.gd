@@ -89,6 +89,68 @@ func buy_car(model: String) -> String:
 	changed = true
 	return ""
 
+## Review stage 4 (H7): engine upgrades for an owned car, three levels, each +8% pull (acceleration only;
+## the top speed table is not touched). Kept as the flag "upg_<model>" (a number), so old saves load at 0.
+const UPG_MAX := 3
+const UPG_STEP := 0.08
+
+func upgrade_level(model: String) -> int:
+	return clampi(int(flags.get("upg_" + model, 0)), 0, UPG_MAX)
+
+## Price of the next level (thousand toman): 15%, 30%, 45% of the car's price.
+func upgrade_cost(model: String) -> int:
+	var r := garage_row(model)
+	if r.is_empty():
+		return 0
+	return int(round(float(r["price"]) * 0.15 * float(upgrade_level(model) + 1)))
+
+func tune_mult(model: String) -> float:
+	return 1.0 + UPG_STEP * float(upgrade_level(model))
+
+## "" when done; otherwise "unknown", "not_owned", "max" or "money".
+func upgrade_car(model: String) -> String:
+	if garage_row(model).is_empty():
+		return "unknown"
+	if not owns(model):
+		return "not_owned"
+	if upgrade_level(model) >= UPG_MAX:
+		return "max"
+	var c := upgrade_cost(model)
+	if money < c:
+		return "money"
+	add_money(-c)
+	flags["upg_" + model] = float(upgrade_level(model) + 1)
+	changed = true
+	return ""
+
+## Review stage 4 (H6): a daily reward for coming back. Day numbers are local calendar days since 1970;
+## the streak grows on consecutive days (capped at DAILY_CAP) and starts again after a missed day.
+## Kept as the flags "daily_day" and "daily_streak" (numbers), so old saves load with no streak.
+const DAILY_BASE := 40   # thousand toman on the first day
+const DAILY_STEP := 20   # more for each day of the streak
+const DAILY_CAP := 7
+
+static func today() -> int:
+	return int(Time.get_unix_time_from_datetime_string(Time.get_date_string_from_system()) / 86400)
+
+func daily_reward_for(streak: int) -> int:
+	return DAILY_BASE + DAILY_STEP * (clampi(streak, 1, DAILY_CAP) - 1)
+
+## Returns [reward, streak]; reward 0 when today was already claimed. `give` false only records the day.
+func claim_daily(day: int, give := true) -> Array:
+	var last := int(flags.get("daily_day", -1))
+	if last == day:
+		return [0, int(flags.get("daily_streak", 1))]
+	var streak := int(flags.get("daily_streak", 0)) + 1 if last == day - 1 else 1
+	flags["daily_day"] = float(day)
+	flags["daily_streak"] = float(streak)
+	changed = true
+	if not give:
+		return [0, streak]
+	var k := daily_reward_for(streak)
+	add_money(k)
+	return [k, streak]
+
 func to_dict() -> Dictionary:
 	return {"version": VERSION, "money": money, "rep": rep, "skill": skill, "done": done, "flags": flags, "xp": xp}
 

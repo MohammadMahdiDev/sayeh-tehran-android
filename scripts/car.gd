@@ -86,6 +86,7 @@ var world: Node  # main, for obstacle queries
 const MAX_SPEED := 24.0
 const REVERSE_SPEED := 6.0
 const ACCEL := 7.5
+var tune := 1.0   # review stage 4: the owner's engine upgrade (Progress.tune_mult), acceleration only
 const PULL := 3.6   # 10br: m/s2 at a standstill for accel 1.0 (Benz 1.5, Porsche 2.0); 10cj (owner): 3.3 -> 3.6, every car pulls a little harder
 const DEFAULT_TOP_KMH := 120.0   # 10br (owner): a model with no top_kmh tops out at 120
 const QUEUE_GAP := 7.0   # Phase 10v2: stopping distance to the car ahead (centre to centre)
@@ -976,7 +977,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		return
 	_thr = throttle
 	var sp: Dictionary = CarModels.spec(model)   # Phase 9j: per-model top speed and pull
-	var acc_k: float = [1.0, 1.0, 1.0, 0.55, 0.4][damage_level] * float(sp.get("accel", 1.0))
+	var acc_k: float = [1.0, 1.0, 1.0, 0.55, 0.4][damage_level] * float(sp.get("accel", 1.0)) * tune
 	var base_top: float = float(sp["top_kmh"]) / 3.6 if sp.has("top_kmh") else DEFAULT_TOP_KMH / 3.6
 	var top: float = base_top * float([1.0, 1.0, 1.0, 0.7, 0.55][damage_level])
 	# 10br (owner): no more jumping to 200 at a touch. The pull is per model (spec accel) and fades as the
