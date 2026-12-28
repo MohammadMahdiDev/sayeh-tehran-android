@@ -1846,9 +1846,37 @@ func _smoke() -> void:
 			culled += 1
 		if l.is_visible_in_tree() and l.text != "":
 			shown += 1
+	# review 2d: the objective, message and stats lines are drawn by HudText too, in two glyph groups
+	# (Regular 20 for the numbers and the stats, Bold 26 for the objective and message)
+	var obj_was: String = ui.objective.text
+	var obj_vis: bool = ui.objective.visible
+	var msg_was: String = ui.message.text
+	var msg_vis: bool = ui.message.visible
+	ui.objective.text = "گشت آزاد: به یکی از نشانه‌های آبی روی نقشه برو."
+	ui.message.text = "راهنما: کنار یک ماشین یا موتور برو و «سوار» را بزن."
+	ui.fps_lbl.text = "FPS 60\nline 2"
+	var fps_was: bool = ui.fps_lbl.visible
+	ui.fps_lbl.visible = true
+	ui.objective.visible = true
+	ui.message.visible = true
+	await _wait(2)
+	ht.refresh()
+	await _wait(2)
+	var rich_shown := 0
+	for l: Label in ht.rich:
+		if l.visibility_layer == HudText.HIDDEN_LAYER:
+			culled += 1
+		if l.is_visible_in_tree() and l.text != "":
+			rich_shown += 1
+	var groups := ht.groups()
 	var masked := (get_viewport().canvas_cull_mask & HudText.HIDDEN_LAYER) == 0
-	print("SMOKE HUDDRAW texts=%d drawn=%d culled_labels=%d mask_ok=%s est_text_draws_before=%d est_after=2" % [shown, ht.drawn, culled, masked, shown * 2])
-	if culled != 5 or not masked or ht.drawn != shown or shown < 4:
+	print("SMOKE HUDDRAW texts=%d rich=%d drawn=%d culled_labels=%d mask_ok=%s glyph_groups=%d est_text_draws=%d" % [shown, rich_shown, ht.drawn, culled, masked, groups, groups * 2])
+	ui.fps_lbl.visible = fps_was
+	ui.objective.text = obj_was
+	ui.objective.visible = obj_vis
+	ui.message.text = msg_was
+	ui.message.visible = msg_vis
+	if culled != 8 or not masked or ht.drawn != shown + rich_shown or shown < 4 or rich_shown != 3 or groups > 2:
 		print("SMOKE FAIL: hud text")
 		get_tree().quit(1)
 		return

@@ -139,7 +139,7 @@ func _ready() -> void:
 	objective.offset_left = 0; objective.offset_right = -112; objective.offset_top = 96; objective.offset_bottom = 194   # 10an: under the compass; 10be: under the map and pause buttons
 	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(objective)
-	message = _label(font_b, 30, HORIZONTAL_ALIGNMENT_CENTER)
+	message = _label(font_b, 26, HORIZONTAL_ALIGNMENT_CENTER)   # review 2d: 30 -> 26, the objective's glyph texture (one HUD draw group)
 	message.anchor_left = 0.15; message.anchor_right = 0.85; message.anchor_top = 0.62; message.anchor_bottom = 0.62
 	message.offset_bottom = 110
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -148,7 +148,9 @@ func _ready() -> void:
 	timer_lbl.position = Vector2(280, 118)   # 10be: right of the minimap (the top bar took the corner)
 	root.add_child(timer_lbl)
 	# Debug builds: FPS and draw calls for the owner's phone test (hidden in release).
-	fps_lbl = _label(font_r, 18, HORIZONTAL_ALIGNMENT_LEFT)
+	fps_lbl = _label(font_r, 20, HORIZONTAL_ALIGNMENT_LEFT)   # review 2d: 18 -> 20 with outline 6, the top bar's glyph texture
+	fps_lbl.add_theme_constant_override("outline_size", 6)
+	fps_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	fps_lbl.position = Vector2(280, 150)   # 10be: right of the minimap, under the race timer (the top bar took y 14-62)
 	# Phase 10aa: the stats line is English with ASCII digits. With the phone's Persian locale the font's
 	# locl feature drew some digits Persian and the decimal point as a Persian separator ("17.2" read "۱۷:۲").
@@ -186,6 +188,7 @@ func _ready() -> void:
 	hud_text = HudText.new()   # B1: draws the five labels above in two canvas draws
 	hud_text.name = "HudText"
 	hud_text.setup(font_r, [timer_lbl, wallet_lbl, level_lbl, rep_lbl, clock_lbl] as Array[Label])
+	hud_text.add_rich([objective, message, fps_lbl] as Array[Label])   # review 2d: these three too
 	root.add_child(hud_text)
 	# v8 stage 5a: minimap (tap = full map)
 	map = Minimap.new()

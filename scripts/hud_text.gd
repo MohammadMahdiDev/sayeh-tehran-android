@@ -13,6 +13,11 @@ const OUTLINE := 6
 const OUTLINE_COL := Color(0, 0, 0, 0.8)
 
 var labels: Array[Label] = []
+## Review stage 2d: the objective and message lines and the stats line, drawn here too with their own
+## theme font, size and outline (multi-line, wrapped to the Label's width). Items are drawn grouped by
+## glyph texture (font and size; outlines apart from fills), so each group costs one draw for its
+## outlines and one for its fills however many lines it has.
+var rich: Array[Label] = []
 var font: Font
 var _sig := ""
 var drawn := 0   # texts drawn last time (smoke)
@@ -25,13 +30,18 @@ func setup(f: Font, ls: Array[Label]) -> void:
 	for l in labels:
 		l.visibility_layer = HIDDEN_LAYER
 
+func add_rich(ls: Array[Label]) -> void:
+	for l in ls:
+		rich.append(l)
+		l.visibility_layer = HIDDEN_LAYER
+
 func _ready() -> void:
 	get_viewport().canvas_cull_mask &= ~HIDDEN_LAYER
 
 ## Called by TouchUI every frame; redraws only when a text, its place or its visibility changed.
 func refresh() -> void:
 	var s := ""
-	for l in labels:
+	for l in labels + rich:
 		if l.is_visible_in_tree() and l.text != "":
 			s += "%s|%s|%s;" % [l.text, l.global_position, l.size]
 	if s != _sig:
@@ -50,15 +60,55 @@ func _items() -> Array:
 		if l.vertical_alignment == VERTICAL_ALIGNMENT_CENTER:
 			y = r.position.y + (r.size.y - h) * 0.5 + asc
 		var p := Vector2(r.position.x, y) - global_position
-		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0)])
+		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0), font, SIZE, OUTLINE, OUTLINE_COL, false, 0])
+	for l in rich:
+		if not (l.is_visible_in_tree() and l.text != ""):
+			continue
+		var f: Font = l.get_theme_font("font")
+		var fs: int = l.get_theme_font_size("font_size")
+		var r := l.get_global_rect()
+		var brk := TextServer.BREAK_MANDATORY
+		if l.autowrap_mode != TextServer.AUTOWRAP_OFF:
+			brk |= TextServer.BREAK_WORD_BOUND
+		var p := Vector2(r.position.x, r.position.y + f.get_ascent(fs)) - global_position
+		out.append([p, l.text, l.horizontal_alignment, maxf(r.size.x, 1.0), f, fs,
+			l.get_theme_constant("outline_size"), l.get_theme_color("font_outline_color"), true, brk])
+	# group by glyph texture so the renderer batches each group into one draw
+	out.sort_custom(func(a, b):
+		var ia: int = a[4].get_instance_id()
+		var ib: int = b[4].get_instance_id()
+		if ia != ib:
+			return ia < ib
+		if a[5] != b[5]:
+			return a[5] < b[5]
+		return a[6] < b[6])
 	return out
+
+func _text(it: Array, outline: bool) -> void:
+	if it[8]:
+		if outline:
+			draw_multiline_string_outline(it[4], it[0], it[1], it[2], it[3], it[5], -1, it[6], it[7], it[9])
+		else:
+			draw_multiline_string(it[4], it[0], it[1], it[2], it[3], it[5], -1, Color(1, 1, 1), it[9])
+	elif outline:
+		draw_string_outline(it[4], it[0], it[1], it[2], it[3], it[5], it[6], it[7])
+	else:
+		draw_string(it[4], it[0], it[1], it[2], it[3], it[5], Color(1, 1, 1))
+
+## glyph-texture groups among the shown texts (smoke and bench: about two draws per group)
+func groups() -> int:
+	var keys := {}
+	for it in _items():
+		keys["%d|%d" % [it[4].get_instance_id(), it[5]]] = true
+	return keys.size()
 
 func _draw() -> void:
 	if font == null:
 		return
 	var items := _items()
 	for it in items:
-		draw_string_outline(font, it[0], it[1], it[2], it[3], SIZE, OUTLINE, OUTLINE_COL)
+		if it[6] > 0:
+			_text(it, true)
 	for it in items:
-		draw_string(font, it[0], it[1], it[2], it[3], SIZE, Color(1, 1, 1))
+		_text(it, false)
 	drawn = items.size()
