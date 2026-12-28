@@ -498,22 +498,6 @@ func draws_report() -> void:
 	if phase == Phase.TITLE:
 		_start()
 	ui.message.text = ""
-	for lv in [1, 3]:
-		apply_quality(lv)
-		# Review stage 2c: the owner's worst phone spot (build 374: 31 FPS, 601k tris) is Azadi park between
-		# the ring's trees; on high only that spot, with each group's colour+shadow share (the old high pass
-		# ran out of the step's time after one spot and had no group shares)
-		var spots: Array = DRAW_SPOTS if lv == 1 else [["azadi_park", Geo.ring_point(0.6, -20.0)]]
-		for sp in spots:
-			var at: Vector3 = START_POS if sp[1] == Vector3.INF else sp[1]
-			streamer.stream_now(at)
-			player.global_position = at + Vector3(0, 0.5, 0)
-			player.yaw = _yaw_to(at, Vector3.ZERO) if sp[0] == "azadi_park" else _yaw_to(at, START_POS if sp[1] != Vector3.INF else MILAD_POS)
-			player.pitch = 0.02
-			await _wait(90)
-			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", true)
-			for l in out.split("\n"):
-				print("BENCH " + l)
 	# Review stage 2d: the owner's phone showed HUD 23 draws beside a taxi with its talk open (15 otherwise).
 	# The same HUD state at the spawn on low (objective and message lines, the get-in and action buttons),
 	# with each HUD child's share, to find the 8 extra draws before cutting them.
@@ -529,6 +513,25 @@ func draws_report() -> void:
 	for l in talk.split("\n"):
 		print("BENCH " + l)
 	ui.message.text = ""
+	ui.objective.text = ""
+	ui.set_button_visible("car", false)
+	ui.set_button_visible("action", false)
+	for lv in [3, 1]:   # stage 2c/2d: the new readings first (the step has 420 s; run 379 ran out after low)
+		apply_quality(lv)
+		# Review stage 2c: the owner's worst phone spot (build 374: 31 FPS, 601k tris) is Azadi park between
+		# the ring's trees; on high only that spot, with each group's colour+shadow share (the old high pass
+		# ran out of the step's time after one spot and had no group shares)
+		var spots: Array = DRAW_SPOTS if lv == 1 else [["azadi_park", Geo.ring_point(0.6, -20.0)]]
+		for sp in spots:
+			var at: Vector3 = START_POS if sp[1] == Vector3.INF else sp[1]
+			streamer.stream_now(at)
+			player.global_position = at + Vector3(0, 0.5, 0)
+			player.yaw = _yaw_to(at, Vector3.ZERO) if sp[0] == "azadi_park" else _yaw_to(at, START_POS if sp[1] != Vector3.INF else MILAD_POS)
+			player.pitch = 0.02
+			await _wait(90)
+			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", true)
+			for l in out.split("\n"):
+				print("BENCH " + l)
 
 ## Review stage 2a: street cars whose collision shape is on (in the physics world) right now.
 func _traffic_shapes() -> int:
