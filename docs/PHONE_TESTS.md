@@ -3,6 +3,17 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for build 403 (commit 4a398b3, not tested on a phone yet)
+- [ ] Driving: the three-dot tools button opens radio, horn and camera, and closes after 5 s; at most 10 buttons on screen.
+- [ ] «برگرداندن ماشین» appears only when the car is stuck or wrecked.
+- [ ] HUD draws (stats line) still under 20 while driving.
+- [ ] Road asphalt and sidewalk slabs (Poly Haven) look right at street level and from the air; no shimmer.
+- [ ] Resolution setting 0.60 / 0.70 / 0.80 is saved and the default looks as before.
+- [ ] Fragile, hot food and three-parcel jobs: pay drops with hits / time; drops in any order.
+- [ ] No «دو برابر انعام» button anywhere (Store is off).
+- [ ] Stats line shows "stats: jobs … failed … play … min  return days …" and the numbers grow.
+- [ ] Traffic: no car stands still mid-street for long with nothing in front of it.
+
 ## Phone info, 2026-12-24
 - Owner's phone: Android 15, arm64.
 

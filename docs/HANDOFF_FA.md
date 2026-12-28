@@ -399,3 +399,12 @@ CI: هر push بیلد و smoke را اجرا می‌کند (حدود ۸۴ ثا�
 - TouchUI.pulse_id: حلقهٔ طلایی تپنده در _draw_btn_bg (مش مشترک، ۲۰ بار در ثانیه بازسازی فقط وقتی فعال است). دکمهٔ tskip «رد آموزش» چپ بالا (110, -400).
 - main: tutor_arrow (MeshInstance3D تخت unshaded، بدون سایه)، _tutor_target (مرحلهٔ ۲: starts[a1]، مرحلهٔ ۳: missions.goal())، _tutor_end (ذخیرهٔ tutorial_done). نزدیک‌تر از ۸ متر فلش پنهان.
 - باز: ارتفاع فلش در ماشین از origin ماشین +۰٫۱۲ است؛ اگر روی گوشی معلق یا زیر زمین بود، با raycast زمین درست شود. روی گوشی تست نشده.
+
+## نوبت ۸ دی ۱۴۰۵ شب (ران‌های 394 تا 403؛ همه از راه REST API)
+- H4 و H5 از قبل انجام شده بودند (bd2a43b، 69558ff)؛ AUDIT تیک خورد.
+- H8 (e6b51dd، اصلاح 6e06b45): touch_ui.gd دکمهٔ tools، ثابت TOOLS = horn/cam/radio، set_tools_open، بسته شدن خودکار بعد از TOOLS_CLOSE_S=5. بوق به (-420,-370) رفت. اسموک TOOLS: ۱۰ دکمه هنگام رانندگی.
+- بافت خیابان (b95afd9 [bench]): Poly Haven CC0 1K، asphalt_02 و concrete_pavement_02 درون همان فایل‌های muse_asphalt/muse_sidewalk (همان .import ETC2). کاشی جاده در city.gd و streamer.gd از ۷ به ۴ متر.
+- ترافیک (74af3b3): Main._give_route بعد از تلاش‌های معمول، سه تلاش گسترده (۸۰ تا ۱۵۰۰ متر، هر جهت) و بعد یک لگ تا گرهٔ همسایه؛ ماشین ته مسیر دیگر با مسیر خالی نمی‌ماند (ران‌های 394 و 395 stuck10s=1 همین بود).
+- TRAFFICJUMP (9c52e8a و 4a398b3): قدمِ بعد از جابه‌جایی خودِ تست (ماشین بی‌مسیر که تست دوباره می‌گذاردش و _side=-1 می‌شود) دیگر پرش شمرده نمی‌شود؛ پرش ۲٫۸۵ تا ۲٫۹۱ متری ران‌های 387، 394 و 401 همین بود. autoloadهای تازه شناسهٔ نمونه‌ها و در نتیجه lane_k را جابه‌جا کردند و این حالت را قطعی کردند. سه پرش اول را با TRAFFICJUMP hop چاپ می‌کند.
+- H10: economy.gd، store.gd (autoload Store)، analytics.gd (autoload Analytics). project.godot دو autoload تازه دارد.
+- ران 403 سبز، SMOKE OK، TRAFFICAUDIT overlaps=0 stuck10s=0، APK ‏81,119,049 بایت. روی گوشی تست نشده.
