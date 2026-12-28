@@ -70,7 +70,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq xvfb libgl1-mesa-dri > /dev/null 2>&1 || true
           mkdir -p shots
-          timeout 420 xvfb-run -a -s "-screen 0 2048x927x24" $GODOT --path . --rendering-driver opengl3 --resolution 2048x927 -- --draws 2>&1 | tee draws.log || true
+          timeout 900 xvfb-run -a -s "-screen 0 2048x927x24" $GODOT --path . --rendering-driver opengl3 --resolution 2048x927 -- --draws 2>&1 | tee draws.log || true
           grep -E "^(BENCH|PROFILE)" draws.log >> shots/profile.txt || true
 
       - name: Debug keystore (made once, kept in ci/ so test APKs update in place)
