@@ -9,6 +9,7 @@ var model_fa := ""
 var mode := Mode.PARKED:
 	set(v):
 		mode = v
+		_skip_left = 0
 		set_physics_process(true)   # Phase 10ab: a parked car sleeps until its mode changes or it is hit
 		_update_collision()
 		if visual:
@@ -32,7 +33,10 @@ var lane_grow := 8.0
 var lane_angle := 0.0
 var cruise := 11.0
 # v9.4 street traffic: a car on the real streets follows a route of graph points (right-hand lane)
-var path := PackedVector3Array()
+var path := PackedVector3Array():
+	set(v):
+		path = v
+		_skip_left = 0   # Phase 2e: a new route (often a car placed near the camera) re-reads its tier at once
 var path_i := 0
 var path_s := 0.0
 const LANE_OFF := 2.6
@@ -164,6 +168,11 @@ const MID_M := 160.0     # every 2nd frame (still visible up to 160 m; 10cj task
 const OUTER_M := 330.0   # 10cj task 13: every 6th frame between MID_M and this
 const WHEEL_M := 45.0    # wheels are hidden beyond this, so they are not rolled
 var _tick := 0
+## Phase 2e (owner's phone at Azadi, 2026-12-28: physics 14-16 ms, cars 6-8 ms): a tiered street car used to
+## pay ~15-20 us per skipped tick (view test, distance, lamp and engine checks) before returning. Now, when it
+## decides to skip, it notes how many more ticks it will skip; those ticks only add up the time and return.
+## shove(), take_hit() and a mode change clear it.
+var _skip_left := 0
 static var skipped_frames := 0   # Phase 10aq: bench, frames the fast path skipped
 const FAR_EVERY := 30   # v9.5 A2: beyond MID_M (out of sight) a traffic car moves every 30th frame
 
@@ -244,6 +253,7 @@ var dead: bool:
 ## 6 m/s costs ~3, 8 m/s ~9 (stage 1 at once), 10 m/s ~17, 13 m/s 35, capped at 60 per hit. A light hit
 ## (under 7 m/s) never takes the car past stage 2, so scrapes and bumps never kill the engine.
 func take_hit(closing: float, at := Vector3.INF) -> void:
+	_skip_left = 0
 	set_physics_process(true)   # Phase 10ab: wake a sleeping parked car (jolt)
 	if closing < 4.0:
 		return
@@ -824,6 +834,7 @@ const SPIN_MAX := 1.8
 
 ## Pushes this car (impulse already divided by mass: m/s) at world point `at`.
 func shove(dv: Vector3, at: Vector3) -> void:
+	_skip_left = 0
 	set_physics_process(true)   # Phase 10ab: wake a sleeping parked car
 	dv.y = 0.0
 	knock += dv
@@ -1472,6 +1483,7 @@ func _physics_process_timed(delta: float) -> void:
 				_acc += delta
 				crash_cool = maxf(crash_cool - delta, 0.0)
 				skipped_frames += 1
+				_skip_left = (fev - (_tick + 1) % fev) % fev   # the ticks before the next one that works
 				return
 	_jolt_step(delta)
 	_reverse_lamps()
@@ -1502,6 +1514,8 @@ func _physics_process_timed(delta: float) -> void:
 	# 5-10 m hops; 160-330 m (where street traffic is recycled) now moves every 6th frame
 	var every := tier_every(global_position)   # H2: also every 6th frame when out of the camera's view
 	if _tick % every != 0:
+		if knock == Vector3.ZERO and not flipped and _jolt == Vector2.ZERO and _brake_hold == 0.0:
+			_skip_left = (every - 1 - _tick % every) % every
 		return
 	var near := d2 < COLLIDE_M * COLLIDE_M
 	if near != _near:
@@ -1796,6 +1810,13 @@ func _traffic(delta: float, wheels := true) -> void:
 
 ## Phase 10aa: script time of this part for the HUD's cpu-by-part line (Profiler.part_line).
 func _physics_process(delta: float) -> void:
+	if _skip_left > 0:   # Phase 2e: the cheap skip, before the profiler's own timing
+		_skip_left -= 1
+		_tick += 1
+		_acc += delta
+		crash_cool = maxf(crash_cool - delta, 0.0)
+		skipped_frames += 1
+		return
 	if not Profiler.on:
 		_physics_process_timed(delta)
 		return
