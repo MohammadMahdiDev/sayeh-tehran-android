@@ -681,6 +681,8 @@ func _gate3_test() -> String:
 		var worst_at := -1
 		var corners := 0
 		var last_i := c0.path_i
+		var placed := false   # the test placed the car on a new route itself: its next step is a placement, not a hop
+		var shown := 0
 		for i in 1200:
 			var q0 := c0.global_position
 			var f0 := -c0.global_transform.basis.z
@@ -692,8 +694,15 @@ func _gate3_test() -> String:
 				if c0.path.size() < 2:
 					next_route(c0)
 					c0._side = -1.0
+					placed = true
 				continue
 			var step := Vector2(c0.global_position.x - q0.x, c0.global_position.z - q0.z).length()
+			if placed:
+				placed = false
+				continue
+			if step - 11.0 / 30.0 > 0.35 and shown < 3:
+				shown += 1
+				print("TRAFFICJUMP hop %.2f at step %d path_i=%d/%d new_route=%s carry=%.2f side=%.2f want=%.2f" % [step, i, c0.path_i, c0.path.size(), route_was != c0.path, c0._carry.length(), c0._side, c0._side_want])
 			worst = maxf(worst, step - 11.0 / 30.0)
 			var f1 := -c0.global_transform.basis.z
 			var yw := absf(Vector2(f0.x, f0.z).angle_to(Vector2(f1.x, f1.z)))
