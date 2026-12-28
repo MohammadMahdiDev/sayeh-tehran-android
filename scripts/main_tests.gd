@@ -1198,7 +1198,7 @@ func _tutor_test() -> String:
 	var live_ok := tutor_step == (2 if player.car else 1)
 	# H9: the button to press pulses (step 1), the ground arrow points at the target (step 2), and the
 	# skip button ends it and hides both
-	var pulse_ok := ui.pulse_id == ("" if player.car else "car") and ui.buttons["tskip"].visible
+	var pulse_ok: bool = ui.pulse_id == ("" if player.car else "car") and ui.buttons["tskip"].visible
 	tutor_step = 2
 	_tutor_arrow_update()
 	var tgt := _tutor_target()
@@ -1209,7 +1209,7 @@ func _tutor_test() -> String:
 		var want := Vector3(tgt.x - base.x, 0, tgt.z - base.z).normalized()
 		arrow_ok = Vector2(fwd.x, fwd.z).normalized().dot(Vector2(want.x, want.z)) > 0.98
 	_on_button("tskip")
-	var skip_ok := tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and not tutor_arrow.visible
+	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and not tutor_arrow.visible
 	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
 	tutor_step = s0
 	var f0 := Progress.flags.duplicate()
