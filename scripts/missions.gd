@@ -267,6 +267,7 @@ func _flat(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 func begin(i: int) -> void:
+	Analytics.mission_started()   # H10 (c)
 	current = i
 	var d := def()
 	for s in starts:
@@ -598,6 +599,7 @@ func succeed(text: String) -> void:
 		get_tree().create_timer(7.5).timeout.connect(func(): main.say(ch_line, 9.0))
 
 func fail(text: String) -> void:
+	Analytics.mission_failed()   # H10 (c)
 	result = "fail:" + def()["id"]
 	Progress.add_rep(-1)
 	main.remember_pos_now()   # C3

@@ -1333,6 +1333,32 @@ func _quality_table_test() -> String:
 	print("SMOKE STORE off=%s" % st_ok)
 	if not st_ok:
 		return "store off"
+	# H10 (c): offline counters in their own user file: count, save, load back, and a broken file reads as zero
+	var a_path: String = Analytics.path
+	var a_keep := [Analytics.started, Analytics.failed, Analytics.play_s, Analytics.days.duplicate()]
+	Analytics.path = "user://smoke_stats.json"
+	Analytics.reset()
+	Analytics.open_day(100)
+	Analytics.open_day(100)
+	Analytics.open_day(103)
+	Analytics.mission_started()
+	Analytics.mission_started()
+	Analytics.mission_failed()
+	Analytics.add_play(90.0)
+	Analytics.save_stats()
+	Analytics.reset()
+	Analytics.load_stats()
+	var an_ok: bool = Analytics.started == 2 and Analytics.failed == 1 and is_equal_approx(Analytics.play_s, 90.0) and Analytics.return_days() == 1 and Analytics.line().contains("jobs 2")
+	var bf := FileAccess.open(Analytics.path, FileAccess.WRITE)
+	bf.store_string("{broken")
+	bf.close()
+	Analytics.load_stats()
+	var an_broken: bool = Analytics.started == 0 and Analytics.days.is_empty()
+	Analytics.path = a_path
+	Analytics.started = a_keep[0]; Analytics.failed = a_keep[1]; Analytics.play_s = a_keep[2]; Analytics.days = a_keep[3]
+	print("SMOKE ANALYTICS counts=%s broken_file_zero=%s" % [an_ok, an_broken])
+	if not (an_ok and an_broken):
+		return "offline analytics"
 	print("SMOKE TOOLS folded=%s open=%s drive_buttons=%d" % [folded, opened, nb])
 	if not (folded and opened and nb <= 10):
 		return "tools fold"
