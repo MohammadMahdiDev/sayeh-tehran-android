@@ -1880,6 +1880,23 @@ func _smoke() -> void:
 		print("SMOKE FAIL: hud text")
 		get_tree().quit(1)
 		return
+	# review 2c: the far LOD and the shadow body of every loaded car model are welded (vertex clustering)
+	var cf_models := 0
+	var cf_before := 0
+	var cf_after := 0
+	for e: Dictionary in CarModels._bodies.values():
+		for key in ["far", "shadow"]:
+			var fm = e.get(key)
+			if fm is ArrayMesh and (fm as ArrayMesh).has_meta("tris_before"):
+				cf_before += int((fm as ArrayMesh).get_meta("tris_before"))
+				cf_after += CarModels.tri_count(fm)
+		cf_models += 1
+	var cf_ratio := float(cf_after) / maxf(float(cf_before), 1.0)
+	print("SMOKE CARFAR models=%d tris_before=%d after=%d ratio=%.2f shadow_body_m=%.0f" % [cf_models, cf_before, cf_after, cf_ratio, CarModels.SHADOW_BODY_M])
+	if cf_models == 0 or cf_before == 0 or cf_ratio > 0.8:
+		print("SMOKE FAIL: car far LOD")
+		get_tree().quit(1)
+		return
 	# Phase 10an: compass and speedometer. West (heading +90 degrees) at 20 m/s must read W / 72 km/h,
 	# and the whole of it is one mesh (one HUD draw call).
 	var gg = ui.gauges

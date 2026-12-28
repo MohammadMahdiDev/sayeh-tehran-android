@@ -381,6 +381,91 @@ static var _far_paints := {}
 static var _far_rest: StandardMaterial3D
 static var _tex_avg := {}
 const FAR_FROM := 45.0
+## review 2c: grid cell (m) of the far LOD's and the shadow body's vertex clustering; at 45 m on the
+## phone's screen one pixel is about 0.07 to 0.11 m
+const FAR_CELL := 0.12
+## review 2c: a car's shadow-only body is drawn only this close (the trees' shadows stop at 30 m)
+const SHADOW_BODY_M := 35.0
+
+static func tri_count(m: Mesh) -> int:
+	var n := 0
+	if m == null:
+		return 0
+	for s in m.get_surface_count():
+		var a := m.surface_get_arrays(s)
+		var idx = a[Mesh.ARRAY_INDEX]
+		if idx is PackedInt32Array and (idx as PackedInt32Array).size() > 0:
+			n += (idx as PackedInt32Array).size() / 3
+		else:
+			n += (a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+	return n
+
+## Vertex clustering: vertices in one `cell` grid cube become one, triangles that collapse are dropped.
+## Keeps each surface's material, normals and vertex colours (of the first vertex in the cube).
+static func decimate(m: ArrayMesh, cell: float) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	if m == null:
+		return out
+	for s in m.get_surface_count():
+		var a := m.surface_get_arrays(s)
+		var vin: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var nin = a[Mesh.ARRAY_NORMAL]
+		var cin = a[Mesh.ARRAY_COLOR]
+		var idx = a[Mesh.ARRAY_INDEX]
+		var has_n: bool = nin is PackedVector3Array and (nin as PackedVector3Array).size() == vin.size()
+		var has_c: bool = cin is PackedColorArray and (cin as PackedColorArray).size() == vin.size()
+		var has_i: bool = idx is PackedInt32Array and (idx as PackedInt32Array).size() > 0
+		var cube := {}
+		var vout := PackedVector3Array()
+		var nout := PackedVector3Array()
+		var cout := PackedColorArray()
+		var remap := PackedInt32Array()
+		remap.resize(vin.size())
+		for i in vin.size():
+			var v := vin[i]
+			var k := Vector3i(floori(v.x / cell), floori(v.y / cell), floori(v.z / cell))
+			var j: int = cube.get(k, -1)
+			if j < 0:
+				j = vout.size()
+				cube[k] = j
+				vout.append(v)
+				nout.append(nin[i] if has_n else Vector3.UP)
+				if has_c:
+					cout.append(cin[i])
+			remap[i] = j
+		var n: int = (idx as PackedInt32Array).size() if has_i else vin.size()
+		var iout := PackedInt32Array()
+		var t := 0
+		while t + 2 < n:
+			var i0: int = remap[idx[t] if has_i else t]
+			var i1: int = remap[idx[t + 1] if has_i else t + 1]
+			var i2: int = remap[idx[t + 2] if has_i else t + 2]
+			t += 3
+			if i0 == i1 or i1 == i2 or i0 == i2:
+				continue
+			iout.append(i0)
+			iout.append(i1)
+			iout.append(i2)
+		if vout.is_empty():
+			vout.append(Vector3.ZERO)
+			nout.append(Vector3.UP)
+			if has_c:
+				cout.append(Color.WHITE)
+		if iout.is_empty():
+			iout = PackedInt32Array([0, 0, 0])   # keeps the surface index (paint surface 0)
+		var na := []
+		na.resize(Mesh.ARRAY_MAX)
+		na[Mesh.ARRAY_VERTEX] = vout
+		na[Mesh.ARRAY_NORMAL] = nout
+		if has_c:
+			na[Mesh.ARRAY_COLOR] = cout
+		na[Mesh.ARRAY_INDEX] = iout
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, na)
+		var mat := m.surface_get_material(s)
+		if mat != null:
+			out.surface_set_material(out.get_surface_count() - 1, mat)
+	out.set_meta("tris_before", tri_count(m))
+	return out
 
 static func _far_paint(col: Color) -> StandardMaterial3D:
 	var k := col.to_html()
@@ -1040,8 +1125,10 @@ static func _merge_body(root: Node3D, pivot: Node3D, spin: Array, model: String,
 					pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, po)
 					shadow.append_from(pm, 0, xf)
 		var body_g: Array = _commit_group(groups[""])
-		var entry0 := {"mesh": body_g[0], "shadow": shadow.commit(), "paint": body_g[1],
-			"far": _far_mesh(root, done, spin), "box": bb, "zone": zone}
+		# review 2c (Azadi park on high: cars 76 draws, 230k tris; sun shadow 140k): the far LOD and the
+		# shadow-only body are welded on a FAR_CELL grid (vertex clustering), a few times fewer triangles
+		var entry0 := {"mesh": body_g[0], "shadow": decimate(shadow.commit(), FAR_CELL), "paint": body_g[1],
+			"far": decimate(_far_mesh(root, done, spin), FAR_CELL), "box": bb, "zone": zone}
 		for side in ["L", "R"]:
 			var pts: Array = dbox[side]
 			if pts.is_empty():
@@ -1097,7 +1184,7 @@ static func _merge_body(root: Node3D, pivot: Node3D, spin: Array, model: String,
 	caster.name = "BodyShadow"
 	caster.mesh = entry["shadow"]
 	caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	caster.visibility_range_end = ShadowPolicy.SUN_SHADOW_M_HIGH + 10.0   # H1: no shadow-only draw past the sun's shadow
+	caster.visibility_range_end = SHADOW_BODY_M   # H1: no shadow-only draw past the sun's shadow; review 2c: 70 -> 35 m
 	caster.visibility_range_end_margin = 5.0
 	root.add_child(caster)
 	for mi: MeshInstance3D in done:
