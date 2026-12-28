@@ -1314,17 +1314,18 @@ func _quality_table_test() -> String:
 	print("SMOKE COURIER fragile=%s hot=%s multi_free_order=%s" % [fr_ok, hot_ok, mu_ok])
 	if not (fr_ok and hot_ok and mu_ok):
 		return "courier variable jobs"
-	# H8: radio, horn, camera and reset fold into the tools button; at most 10 HUD buttons while driving
+	# H8: radio, horn and camera fold into the tools button; at most 10 HUD buttons while driving
 	var was_drive: bool = ui.drive_mode
 	ui.set_drive_mode(true)
 	ui.set_tools_open(false)
+	ui.set_button_visible("reset", false)   # as _update_prompts does for a car that is not stuck
 	var nb := 0
 	for bid in ui.buttons:
 		if not (bid in ["fire", "action", "tskip"]) and (ui.buttons[bid] as Control).visible:
 			nb += 1
 	var folded: bool = not ui.buttons["horn"].visible and not ui.buttons["radio"].visible and not ui.buttons["cam"].visible and ui.buttons["tools"].visible
 	ui.set_tools_open(true)
-	var opened: bool = ui.buttons["horn"].visible and ui.buttons["radio"].visible and ui.buttons["cam"].visible and ui.buttons["reset"].visible
+	var opened: bool = ui.buttons["horn"].visible and ui.buttons["radio"].visible and ui.buttons["cam"].visible
 	ui.set_tools_open(false)
 	ui.set_drive_mode(was_drive)
 	print("SMOKE TOOLS folded=%s open=%s drive_buttons=%d" % [folded, opened, nb])

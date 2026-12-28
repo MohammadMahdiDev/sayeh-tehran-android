@@ -241,7 +241,7 @@ func _ready() -> void:
 	_add_button("gas", "", Vector2(-110, -160), 116, false, 200)
 	_add_button("brake", "", Vector2(-255, -120), 116, false, 130)
 	_add_button("horn", "", Vector2(-420, -370), 84)   # H8: inside the tools fold
-	_add_button("tools", "", Vector2(-300, -265), 84)   # H8: radio, horn, camera and reset fold into this one button
+	_add_button("tools", "", Vector2(-300, -265), 84)   # H8: radio, horn and camera fold into this one button
 	_add_button("hbrake", "", Vector2(-400, -110), 92)   # 10bh: handbrake, left of the brake pedal
 	_add_button("cam", "دوربین", Vector2(110, -270), 84, true)
 	_add_button("reset", "برگرداندن\nماشین", Vector2(230, -270), 96, true)
@@ -289,7 +289,7 @@ const DRIVE := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "cam", "
 var drive_mode := false
 ## H8: the buttons that open from the tools button (same shared button mesh, no draw of their own).
 ## The fold closes by itself after TOOLS_CLOSE_S without a press, and when Arash leaves the car.
-const TOOLS := ["horn", "cam", "reset", "radio"]
+const TOOLS := ["horn", "cam", "radio"]   # «برگرداندن» stays outside: main shows it only when the car is stuck
 const TOOLS_CLOSE_S := 5.0
 var tools_open := false
 var _tools_t := 0.0
