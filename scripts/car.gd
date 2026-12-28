@@ -1020,6 +1020,10 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		var hd: Dictionary = CarModels.handling(model)
 		var want_lat := absf(turn * speed)
 		var lat_cap: float = float(hd["grip"]) * (1.0 + maxf(15.0 - absf(speed), 0.0) / 5.0)
+		# Review handling (owner, build 374: the foreign cars do not turn at all at speed): their tyres
+		# and aero hold more as speed grows (HANDLING "aero", m/s2 per m/s over 15 m/s), up to AERO_CAP
+		# times their grip, so at 120 km/h they turn inside about 60 m. Iranian cars have no aero.
+		lat_cap = minf(lat_cap + float(hd.get("aero", 0.0)) * maxf(absf(speed) - 15.0, 0.0), float(hd["grip"]) * AERO_CAP)
 		if want_lat > lat_cap:
 			turn *= lat_cap / want_lat
 		# Phase 10cj 4b (owner: the Iranian cars rolled over far too easily, 81% of a sweep of hard turns
@@ -1027,7 +1031,11 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		# grip) plus a small share of what the wheel asks beyond it, and the tipping pull is TIP_MARGIN
 		# times the model's (a lower centre of mass), held TIP_HOLD s. Now about a fifth as often (smoke).
 		var got_lat := minf(want_lat, lat_cap)
-		_tip_check(got_lat + maxf(want_lat - got_lat, 0.0) * TIP_OVER, turn, hd, delta)
+		# Review handling: a lower centre of mass and anti-roll bars (TIP_MARGIN 1.55 -> 1.8) and the
+		# sliding tyres load the body far less (TIP_OVER 0.15 -> 0.05), so a full-lock turn at 60 or 120
+		# km/h no longer rolls an Iranian car; a handbrake turn at speed (the rear lets go) still can.
+		var over_k := TIP_OVER_HB if handbrake else TIP_OVER
+		_tip_check(got_lat + maxf(want_lat - got_lat, 0.0) * over_k, turn, hd, delta)
 	# 10bg: the yaw rate itself is eased too, so the body follows the wheels without a jerk
 	yaw_rate = lerpf(yaw_rate, turn * signf(speed if absf(speed) > 0.01 else 1.0), clampf(delta * YAW_EASE, 0.0, 1.0))
 	# a standing car cannot keep yawing (a teleported or stopped car kept its old rate: CI 250 crash test)
@@ -1330,8 +1338,10 @@ var _flip_t := 0.0
 var _flip_side := 1.0
 var _flip_to := PI * 0.5
 signal rolled_over
-const TIP_MARGIN := 1.55
-const TIP_OVER := 0.15
+const TIP_MARGIN := 1.8
+const TIP_OVER := 0.05
+const TIP_OVER_HB := 0.15
+const AERO_CAP := 2.8
 const TIP_HOLD := 0.6
 
 ## 4b: a hard side hit at speed can still roll a cheap car (the player's): struck on its flank at

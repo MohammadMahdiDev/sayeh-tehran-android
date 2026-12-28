@@ -83,8 +83,8 @@ const HANDLING := {
 	"dena":       {"grip": 9.2, "roll": 0.0075, "lift": 6.4, "flip": 8.6, "flip_kmh": 90},
 	"tara":       {"grip": 9.3, "roll": 0.0072, "lift": 6.5, "flip": 8.8, "flip_kmh": 90},
 	"xantia":     {"grip": 9.3, "roll": 0.0070, "lift": 6.5, "flip": 8.8, "flip_kmh": 90},
-	"benz190":    {"grip": 11.5, "roll": 0.0045, "lift": 9.5, "flip": 99.0, "flip_kmh": 0},
-	"porsche930": {"grip": 12.5, "roll": 0.0040, "lift": 10.5, "flip": 99.0, "flip_kmh": 0},
+	"benz190":    {"grip": 11.5, "roll": 0.0045, "lift": 9.5, "flip": 99.0, "flip_kmh": 0, "aero": 0.46},
+	"porsche930": {"grip": 12.5, "roll": 0.0040, "lift": 10.5, "flip": 99.0, "flip_kmh": 0, "aero": 0.41},
 	# Phase 10cj step 2: the new models. Tall heavy vehicles tip early; the fast cars hold the road best.
 	"paykan":        {"grip": 8.0, "roll": 0.0110, "lift": 4.8, "flip": 6.8, "flip_kmh": 55},
 	"paykan_pickup": {"grip": 7.8, "roll": 0.0120, "lift": 4.5, "flip": 6.5, "flip_kmh": 55},
@@ -98,10 +98,10 @@ const HANDLING := {
 	"rdserv":        {"grip": 7.2, "roll": 0.0120, "lift": 4.4, "flip": 6.2, "flip_kmh": 50},
 	"postvan":       {"grip": 7.2, "roll": 0.0120, "lift": 4.4, "flip": 6.2, "flip_kmh": 50},
 	"taxi_sk":       {"grip": 9.0, "roll": 0.0080, "lift": 6.2, "flip": 8.4, "flip_kmh": 85},
-	"p3008":         {"grip": 10.0, "roll": 0.0065, "lift": 7.0, "flip": 9.4, "flip_kmh": 110},
-	"fairlady":      {"grip": 11.0, "roll": 0.0050, "lift": 9.0, "flip": 99.0, "flip_kmh": 0},
-	"dodge":         {"grip": 12.0, "roll": 0.0042, "lift": 10.0, "flip": 99.0, "flip_kmh": 0},
-	"vgt":           {"grip": 13.5, "roll": 0.0030, "lift": 12.0, "flip": 99.0, "flip_kmh": 0},
+	"p3008":         {"grip": 10.0, "roll": 0.0065, "lift": 7.0, "flip": 99.0, "flip_kmh": 0, "aero": 0.55},
+	"fairlady":      {"grip": 11.0, "roll": 0.0050, "lift": 9.0, "flip": 99.0, "flip_kmh": 0, "aero": 0.49},
+	"dodge":         {"grip": 12.0, "roll": 0.0042, "lift": 10.0, "flip": 99.0, "flip_kmh": 0, "aero": 0.44},
+	"vgt":           {"grip": 13.5, "roll": 0.0030, "lift": 12.0, "flip": 99.0, "flip_kmh": 0, "aero": 0.36},
 }
 const HANDLING_DEFAULT := {"grip": 9.0, "roll": 0.0080, "lift": 6.2, "flip": 8.4, "flip_kmh": 85}
 static func handling(model: String) -> Dictionary:

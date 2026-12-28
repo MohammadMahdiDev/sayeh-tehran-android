@@ -806,7 +806,6 @@ func _gate3_test() -> String:
 			missions.open()
 			await _wait(3)
 		if missions.current != i:
-			print("DBG14 cur=%d vis=%s avail=%s state=%d carpos=%s sp=%s player_car=%s done=%s" % [missions.current, missions.starts[i].visible, missions.available(d), missions.state, c.global_position, sp, player.car == c, str(missions.done)])
 			return "mission %s did not start at its marker" % d["id"]
 		if d["id"] == "chase":
 			var s0: Vector3 = missions.suspect_car.global_position
@@ -2819,6 +2818,7 @@ func _rollover_test() -> String:
 		c.global_transform = Transform3D(Basis(), Vector3(9000, 0, 9000))
 		if m != "traffic":
 			c.mode = Car.Mode.PLAYER
+		c.handbrake = true   # review handling: only a handbrake turn at speed can still roll a car
 		c.speed = 100.0 / 3.6
 		var was := false
 		for i in 90:
@@ -2853,8 +2853,67 @@ func _rollover_test() -> String:
 				c.queue_free()
 	var rate := float(flips) / float(tries)
 	print("SMOKE ROLLOVER sweep flips=%d tries=%d rate=%.3f old=%.3f ratio=%.2f" % [flips, tries, rate, ROLL_RATE_OLD, rate / ROLL_RATE_OLD])
-	if rate / ROLL_RATE_OLD > 0.3 or flips == 0:
+	if rate > 0.02:   # review handling: no plain steering roll-over left (was ratio <= 0.3 and some flips)
 		return "rollover sweep: rate %.3f (old %.3f)" % [rate, ROLL_RATE_OLD]
+	return _handling_test()
+
+## Review handling (owner, build 374): every car model at 60 and 120 km/h (or its top speed when lower)
+## with the wheel hard over for 3 s: none rolls past 60 degrees, and at 120 km/h the foreign cars turn
+## inside HANDLING_R_MAX metres (radius from the last 1.5 s: speed over yaw rate).
+const HANDLING_R_MAX := 60.0
+const FOREIGN_MODELS := ["benz190", "porsche930", "p3008", "fairlady", "dodge", "vgt"]
+func _handling_test() -> String:
+	var worst_roll := 0.0
+	var worst_m := ""
+	var foreign_r := 0.0
+	var foreign_m := ""
+	var pride_r := 0.0
+	var n := 0
+	var all: Array = []
+	for k in CarModels.MODELS.keys() + CarModels.PREMIUM.keys() + CarModels.EXTRA.keys() + CarModels.VANS.keys():
+		if not all.has(k):
+			all.append(k)
+	for m: String in all:
+		var sp: Dictionary = CarModels.spec(m)
+		if sp.get("bike", false):
+			continue
+		for kmh in [60.0, 120.0]:
+			var v := minf(kmh, float(sp.get("top_kmh", 120.0))) / 3.6
+			var c := Car.new()
+			add_child(c)
+			c.setup(m, Color(0.8, 0.8, 0.8), false)
+			c.world = self
+			c.global_transform = Transform3D(Basis(), Vector3(9000, 0, 9000))
+			c.mode = Car.Mode.PLAYER
+			c.speed = v
+			var roll := 0.0
+			var yaw0 := 0.0
+			var sum_v := 0.0
+			for i in 180:
+				c.speed = v   # held at the test speed (the pedal alone would let some cars slow down)
+				c.drive(0.3, 1.0, 1.0 / 60.0)
+				roll = maxf(roll, 90.0 if c.flipped else rad_to_deg(absf(c._body_target.y)))   # drive() sets the body roll (_spin -> _body_motion)
+				if i == 90:
+					yaw0 = c.global_rotation.y
+				if i >= 90:
+					sum_v += absf(c.speed)
+			var dyaw := absf(wrapf(c.global_rotation.y - yaw0, -PI, PI))
+			var r := (sum_v / 90.0) * 1.5 / maxf(dyaw, 0.001)
+			n += 1
+			if roll > worst_roll:
+				worst_roll = roll
+				worst_m = "%s@%d" % [m, int(kmh)]
+			if kmh == 120.0 and m in FOREIGN_MODELS and r > foreign_r:
+				foreign_r = r
+				foreign_m = m
+			if kmh == 120.0 and m == "pride":
+				pride_r = r
+			c.queue_free()
+	print("SMOKE HANDLING runs=%d worst_roll_deg=%.1f (%s) foreign120_r_max=%.1f (%s) pride120_r=%.1f" % [n, worst_roll, worst_m, foreign_r, foreign_m, pride_r])
+	if worst_roll >= 60.0:
+		return "handling: %s rolled %.0f degrees" % [worst_m, worst_roll]
+	if foreign_r > HANDLING_R_MAX:
+		return "handling: %s turns at 120 km/h on a %.0f m radius" % [foreign_m, foreign_r]
 	return ""
 
 func _new_cars_test() -> String:
