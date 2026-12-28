@@ -77,7 +77,7 @@ static func build(root: Node3D) -> void:
 		MeshKit.quad(walk, -d * len - sd * 3 + y2, d * len - sd * 3 + y2, d * len + sd * 3 + y2, -d * len + sd * 3 + y2, Vector3.UP, Color(1.0, 0.97, 0.90))
 	# v9.3 gate 3: paved city ground between the streamed blocks (dirt read as desert between streets)
 	_ground_part(root, st, MeshKit.ground_mat("muse_sidewalk", 4.0, 0.92, false), "Ground")
-	_ground_part(root, road, MeshKit.ground_mat("muse_asphalt", 7.0, 0.9), "Road")
+	_ground_part(root, road, MeshKit.ground_mat("muse_asphalt", 4.0, 0.9), "Road")
 	_ground_part(root, walk, MeshKit.ground_mat("muse_sidewalk", 2.4, 0.85), "Walk")
 	var gm := MeshKit.ground_mat("muse_grass", 6.0, 0.95, false)
 	gm.set_shader_parameter("patchy", true)   # v9.5 A5: lighter, patchy park grass

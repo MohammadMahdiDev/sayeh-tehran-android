@@ -206,7 +206,7 @@ func _ready() -> void:
 	var f := FileAccess.open(DIR + "index.json", FileAccess.READ)
 	index = JSON.parse_string(f.get_as_text())
 	if _road_mat == null:
-		_road_mat = MeshKit.ground_mat("muse_asphalt", 7.0, 0.9)
+		_road_mat = MeshKit.ground_mat("muse_asphalt", 4.0, 0.9)
 		_walk_mat = MeshKit.ground_mat("muse_sidewalk", 2.4, 0.85)
 		_paint_mat = MeshKit.material(0.7)
 	_init_fx()
