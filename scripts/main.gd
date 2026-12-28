@@ -1205,12 +1205,23 @@ func _give_route(c: Car, from_id: int, back := Vector3.ZERO) -> bool:
 	var ids := PackedInt64Array()
 	# Review fix 1 (audit yaw steps): a car at the end of its route (back = its last heading) takes a new
 	# route that does not start by turning back the way it came, when one of a few tries gives one
-	for t in (4 if back != Vector3.ZERO else 1):
-		var to := _street_point_near(ui.map.astar.get_point_position(from_id), 250.0, 700.0)
+	# Traffic fix (runs 394/395: a car at the end of its route found no target 250-700 m off, or none it
+	# could reach, and stood still with an empty path): after the usual tries, up to three wider ones
+	# (80-1500 m, any heading), then one leg to a neighbouring point, so a street car never waits stranded
+	var tries := 4 if back != Vector3.ZERO else 1
+	var from_p := ui.map.astar.get_point_position(from_id)
+	for t in tries + 3:
+		var wide := t >= tries
+		if wide and ids.size() >= 2:
+			break
+		var to := _street_point_near(from_p, 80.0 if wide else 250.0, 1500.0 if wide else 700.0)
 		if to < 0:
-			return false
-		ids = ui.map.astar.get_id_path(from_id, to)
-		if ids.size() < 2 or back == Vector3.ZERO:
+			continue
+		var got := ui.map.astar.get_id_path(from_id, to)
+		if got.size() < 2:
+			continue
+		ids = got
+		if back == Vector3.ZERO or wide:
 			break
 		var a := ui.map.astar.get_point_position(ids[0])
 		var b := ui.map.astar.get_point_position(ids[1])
@@ -1218,7 +1229,10 @@ func _give_route(c: Car, from_id: int, back := Vector3.ZERO) -> bool:
 		if d.dot(back) > -0.5:
 			break
 	if ids.size() < 2:
-		return false
+		var nb := ui.map.astar.get_point_connections(from_id)
+		if nb.is_empty():
+			return false
+		ids = PackedInt64Array([from_id, nb[0]])
 	var route := PackedVector3Array()
 	var side := PackedFloat32Array()
 	var l2 := PackedFloat32Array()
