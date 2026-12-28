@@ -500,14 +500,18 @@ func draws_report() -> void:
 	ui.message.text = ""
 	for lv in [1, 3]:
 		apply_quality(lv)
-		for sp in DRAW_SPOTS:
+		# Review stage 2c: the owner's worst phone spot (build 374: 31 FPS, 601k tris) is Azadi park between
+		# the ring's trees; on high only that spot, with each group's colour+shadow share (the old high pass
+		# ran out of the step's time after one spot and had no group shares)
+		var spots: Array = DRAW_SPOTS if lv == 1 else [["azadi_park", Geo.ring_point(0.6, -20.0)]]
+		for sp in spots:
 			var at: Vector3 = START_POS if sp[1] == Vector3.INF else sp[1]
 			streamer.stream_now(at)
 			player.global_position = at + Vector3(0, 0.5, 0)
-			player.yaw = _yaw_to(at, START_POS if sp[1] != Vector3.INF else MILAD_POS)
+			player.yaw = _yaw_to(at, Vector3.ZERO) if sp[0] == "azadi_park" else _yaw_to(at, START_POS if sp[1] != Vector3.INF else MILAD_POS)
 			player.pitch = 0.02
 			await _wait(90)
-			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", lv == 1)
+			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", true)
 			for l in out.split("\n"):
 				print("BENCH " + l)
 
