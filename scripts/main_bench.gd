@@ -21,9 +21,9 @@ func _bench_view(label: String, frames: int) -> String:
 		await get_tree().process_frame
 		proc += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 		phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
-	var line := "BENCH %s script=%.3f physics=%.3f ms (CPU, relative; CI machine, not the phone) active=%d pairs=%d" % [
+	var line := "BENCH %s script=%.3f physics=%.3f ms (CPU, relative; CI machine, not the phone) active=%d pairs=%d traffic_shapes=%d" % [
 		label, proc / frames, phys / frames, Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS),
-		Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)]
+		Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), _traffic_shapes()]
 	print(line)
 	print("BENCH parts %s ms/frame: %s (CPU, relative)" % [label, Profiler.part_line()])
 	Profiler.force = false
@@ -510,3 +510,11 @@ func draws_report() -> void:
 			var out: String = await Profiler.report(self, "draws_%s_%s" % [sp[0], "low" if lv == 1 else "high"], "", lv == 1)
 			for l in out.split("\n"):
 				print("BENCH " + l)
+
+## Review stage 2a: street cars whose collision shape is on (in the physics world) right now.
+func _traffic_shapes() -> int:
+	var n := 0
+	for t in traffic:
+		if is_instance_valid(t) and t._shape and not t._shape.disabled:
+			n += 1
+	return n

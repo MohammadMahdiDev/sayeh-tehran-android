@@ -154,7 +154,12 @@ func _horn_plan(plan: Array, stream: AudioStream) -> void:
 
 ## Where the camera is (set by main once per frame): traffic far from it updates less often.
 static var focus := Vector3.ZERO
-const NEAR_M := 60.0     # every physics frame, collisions on
+const NEAR_M := 60.0     # every physics frame
+## Review stage 2a (owner's phone at Azadi park: physics 17.8 ms): a street car keeps its collision
+## shape (and so its place in the physics world) only within COLLIDE_M of the camera (was NEAR_M, 60 m);
+## farther out it moves along its lane without a body. 40 m is ~1.2 s at 120 km/h, and the shape comes
+## back on the next tick as the car nears.
+const COLLIDE_M := 40.0
 const MID_M := 160.0     # every 2nd frame (still visible up to 160 m; 10cj task 13: was every 3rd, read as stutter)
 const OUTER_M := 330.0   # 10cj task 13: every 6th frame between MID_M and this
 const WHEEL_M := 45.0    # wheels are hidden beyond this, so they are not rolled
@@ -197,7 +202,7 @@ var half_w := 0.85
 ## Collisions only where they matter (phone profile: physics 12.6 ms at the square). A car on rails
 ## (traffic, or parked and untouched) detects nothing itself (mask 0): the player's car and the player
 ## still hit it through its layer. The player's car and a car that was shoved collide with everything.
-## Traffic beyond NEAR_M leaves the physics world (shape disabled) and only moves along its lane.
+## Traffic beyond COLLIDE_M (stage 2a; was NEAR_M) leaves the physics world (shape disabled) and only moves along its lane.
 func _update_collision() -> void:
 	if _shape == null:
 		return
@@ -1496,7 +1501,7 @@ func _physics_process_timed(delta: float) -> void:
 	var every := tier_every(global_position)   # H2: also every 6th frame when out of the camera's view
 	if _tick % every != 0:
 		return
-	var near := d2 < NEAR_M * NEAR_M
+	var near := d2 < COLLIDE_M * COLLIDE_M
 	if near != _near:
 		_near = near
 		_update_collision()
