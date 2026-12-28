@@ -1192,6 +1192,8 @@ func _tutor_test() -> String:
 	var steps_ok := tutor_step_for(false, false, false) == 1 and tutor_step_for(true, false, false) == 2 \
 		and tutor_step_for(true, true, false) == 3 and tutor_step_for(false, true, false) == 3 and tutor_step_for(true, false, true) == 0
 	var s0 := tutor_step
+	var done0 := Progress.done.duplicate()
+	Progress.done.erase(TUTOR_FIRST)   # H9: the guide runs before the first job is done
 	tutor_step = 99
 	_tutor_t = 0.0
 	_tutor_tick(0.1)
@@ -1210,6 +1212,7 @@ func _tutor_test() -> String:
 		arrow_ok = Vector2(fwd.x, fwd.z).normalized().dot(Vector2(want.x, want.z)) > 0.98
 	_on_button("tskip")
 	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and tutor_arrow != null and not tutor_arrow.visible
+	Progress.done = done0
 	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
 	tutor_step = s0
 	var f0 := Progress.flags.duplicate()
