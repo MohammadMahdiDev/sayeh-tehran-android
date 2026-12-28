@@ -3328,7 +3328,11 @@ func _traffic_audit() -> String:
 			worst_yaw = maxf(worst_yaw, absf(Vector2(f0.x, f0.z).angle_to(Vector2(f1.x, f1.z))))
 			if c.yield_t > 0.0:
 				yields += 1
-			if absf(c.speed) < 0.3 and not c.held_light:
+			# review stage 4 (run 388: a car 6.4 m behind a lead creeping at 0.5 m/s counted as stuck): a car
+			# queued close behind a stopped or creeping car is not stuck; the head of the queue still counts
+			var queued: bool = c.lead_car != null and is_instance_valid(c.lead_car) \
+				and c.global_position.distance_to(c.lead_car.global_position) < 14.0 and absf(c.lead_car.speed) < 1.5
+			if absf(c.speed) < 0.3 and not c.held_light and not queued:
 				still[c] = float(still.get(c, 0.0)) + dt
 				if float(still[c]) >= 10.0 and float(still[c]) - dt < 10.0:
 					stuck += 1
