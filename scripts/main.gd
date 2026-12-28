@@ -1561,7 +1561,7 @@ const TUTOR_LINES := ["",
 	"راهنما: کنار یک ماشین یا موتور برو و «سوار» را بزن.",
 	"راهنما: به نشانهٔ آبی «اولین سفارش» روی نقشه برو.",
 	"راهنما: دنبال نشانهٔ زرد برو و سفارش را برسان."]
-const TUTOR_FIRST := "a1_first_order"
+const TUTOR_FIRST := "a1"   # H9: the job id in a1_first_order.tres (was the file name, so the C3 guide never ended)
 var tutor_step := -1   # -1 off, 1..3 the line shown, 0 finished
 var _tutor_t := 0.0
 

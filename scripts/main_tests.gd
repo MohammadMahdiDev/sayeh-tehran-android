@@ -1209,7 +1209,7 @@ func _tutor_test() -> String:
 		var want := Vector3(tgt.x - base.x, 0, tgt.z - base.z).normalized()
 		arrow_ok = Vector2(fwd.x, fwd.z).normalized().dot(Vector2(want.x, want.z)) > 0.98
 	_on_button("tskip")
-	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and not tutor_arrow.visible
+	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and tutor_arrow != null and not tutor_arrow.visible
 	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
 	tutor_step = s0
 	var f0 := Progress.flags.duplicate()
