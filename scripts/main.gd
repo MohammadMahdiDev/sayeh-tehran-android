@@ -2390,6 +2390,16 @@ var quit_presses := 0   # F3: smoke test
 func _on_button(id: String) -> void:
 	if id != "fire" and id != "horn":
 		Sfx.play(self, "ui-click", -10.0)
+	if id == "double_tip":   # H10 (b): a rewarded ad pays the last job again; off: nothing happens
+		ui.set_button_visible("double_tip", false)
+		if Store.available():
+			var pay := missions.last_pay
+			Store.reward_granted.connect(func(_k: String) -> void:
+				Progress.add_money(pay)
+				Progress.save(), CONNECT_ONE_SHOT)
+			if not Store.show_rewarded("double_tip"):
+				Store.reward_granted.disconnect(Store.reward_granted.get_connections()[-1]["callable"])
+		return
 	if id.begins_with("garage_"):
 		garage_press(id.substr(7))
 		return

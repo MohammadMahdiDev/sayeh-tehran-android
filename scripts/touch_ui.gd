@@ -252,8 +252,10 @@ func _ready() -> void:
 	# v9.4 on foot, GTA style: jump above the fire button's left, sprint held under the thumb
 	_add_button("jump", "پرش", Vector2(-300, -250), 92)
 	_add_button("sprint", "دویدن", Vector2(-450, -130), 92)
+	_add_button("double_tip", "دو برابر\nانعام", Vector2(-150, -430), 96)   # H10 (b): only while Store is on
 	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
 	buttons["tskip"].visible = false
+	buttons["double_tip"].visible = false
 	for id in DRIVE:
 		buttons[id].visible = false
 	set_button_visible("action", false)

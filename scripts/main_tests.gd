@@ -1328,6 +1328,11 @@ func _quality_table_test() -> String:
 	var opened: bool = ui.buttons["horn"].visible and ui.buttons["radio"].visible and ui.buttons["cam"].visible
 	ui.set_tools_open(false)
 	ui.set_drive_mode(was_drive)
+	# H10 (b): the Store autoload is off by default, says no to everything, and the double-tip button stays hidden
+	var st_ok: bool = not Store.available() and not Store.show_rewarded("double_tip") and not Store.purchase("x") and not ui.buttons["double_tip"].visible
+	print("SMOKE STORE off=%s" % st_ok)
+	if not st_ok:
+		return "store off"
 	print("SMOKE TOOLS folded=%s open=%s drive_buttons=%d" % [folded, opened, nb])
 	if not (folded and opened and nb <= 10):
 		return "tools fold"

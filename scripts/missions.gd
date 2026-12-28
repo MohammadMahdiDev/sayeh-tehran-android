@@ -83,6 +83,7 @@ var chapter4_end := false  # phase 10ak
 var stop_i := 0            # phase 10ak: next drop of a "multi" job
 var _health0 := 100.0      # phase 10ak: car health when a fragile job started
 var dmg_taken := 0.0       # H5: most car health lost since the start of this job
+var last_pay := 0            # H10 (b): the last job's pay (double-tip offer)
 var stops_left: Array = [] # H5: drops still to make of a free-order "multi" job
 const PAY_FLOOR := 0.3
 
@@ -558,6 +559,8 @@ func succeed(text: String) -> void:
 		pay += clean_paid
 		clean_line = " پاداش رانندگی تمیز (بدون تصادف و چراغ قرمز): +%s هزار تومان." % Progress.fa_num(clean_paid)
 	Progress.add_money(pay)
+	last_pay = pay   # H10 (b): what «دو برابر انعام» would pay again
+	main.ui.set_button_visible("double_tip", Store.available() and pay > 0)
 	Progress.add_rep(int(d["rep"]))
 	Progress.finish(d["id"])
 	Progress.add_xp(Progress.job_xp(int(d["reward"]), String(d["kind"])))   # F3: courier level
