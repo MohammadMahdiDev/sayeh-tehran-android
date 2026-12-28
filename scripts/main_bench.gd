@@ -516,6 +516,23 @@ func draws_report() -> void:
 	ui.objective.text = ""
 	ui.set_button_visible("car", false)
 	ui.set_button_visible("action", false)
+	# Review stage 2d (owner's phone, build 380, 2048x927: HUD 28-30 on foot at Azadi in free roam with the
+	# stats line on). The same state at the phone's screen size (the workflow's --resolution), each HUD
+	# child's share with the stats line on, then the HUD total with it off.
+	ui.objective.text = "گشت آزاد: به یکی از نشانه‌های آبی روی نقشه برو."
+	ui.message.text = "راهنما: کنار یک ماشین یا موتور برو و «سوار» را بزن."
+	ui.fps_lbl.visible = true
+	await _wait(60)
+	var roam: String = await Profiler.report(self, "draws_hudroam_stats_low", "", false)
+	for l in roam.split("\n"):
+		print("BENCH " + l)
+	ui.fps_lbl.visible = false
+	await _wait(10)
+	var roam2: String = await Profiler.report(self, "draws_hudroam_nostats_low", "", false)
+	for l in roam2.split("\n"):
+		print("BENCH " + l)
+	ui.message.text = ""
+	ui.objective.text = ""
 	for lv in [3, 1]:   # stage 2c/2d: the new readings first (the step has 420 s; run 379 ran out after low)
 		apply_quality(lv)
 		# Review stage 2c: the owner's worst phone spot (build 374: 31 FPS, 601k tris) is Azadi park between
