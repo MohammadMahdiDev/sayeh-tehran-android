@@ -1,0 +1,47 @@
+name: map-rebuild
+# Roads rebuild (2026-12-29): run the whole offline map pipeline on GitHub instead of a local machine.
+# Order: build_map -> fill_blocks -> street_kit_place -> park_models_place -> tree_place
+#        -> lane_sides -> oneway -> lane2 -> traffic_lights.
+# Always uploads assets/map as the artifact map-rebuilt and prints what changed. With push_branch set,
+# commits the regenerated files to that branch (never main, never force).
+on:
+  workflow_dispatch:
+    inputs:
+      push_branch:
+        description: "branch to commit the result to (empty: artifact only; never main)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pillow
+        run: pip install -q pillow
+      - name: Pipeline
+        run: |
+          set -e
+          for t in build_map fill_blocks street_kit_place park_models_place tree_place lane_sides oneway lane2 traffic_lights; do
+            echo "== $t"; python3 tools/$t.py 2>&1 | tail -n 6
+          done
+      - name: What changed
+        run: |
+          git status --short assets/map | head -n 200
+          echo "changed files: $(git status --short assets/map | wc -l)"
+          git diff --stat assets/map | tail -n 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: map-rebuilt
+          path: assets/map
+          retention-days: 14
+      - name: Commit to branch
+        if: ${{ inputs.push_branch != '' && inputs.push_branch != 'main' }}
+        run: |
+          git config user.name "map-rebuild"; git config user.email "map-rebuild@users.noreply.github.com"
+          git checkout -B "${{ inputs.push_branch }}"
+          git add assets/map
+          git commit -m "map-rebuild: regenerated assets/map [skip ci]" || echo "nothing to commit"
+          git push origin "${{ inputs.push_branch }}"
