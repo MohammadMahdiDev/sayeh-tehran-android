@@ -874,15 +874,13 @@ func _tunnel_signs(j: Dictionary) -> void:
 	mi.visibility_range_end = 220.0
 	(j["node"] as Node3D).add_child(mi)
 
-## Roads stage 4f (2026-12-30): the parapets stop the player's car where the deck is above 1.5 m (a box
-## per side per segment on layer 1; traffic detects nothing itself, a car below passes under them).
+## Roads stage 4f (2026-12-30): the parapets stop the player's car where the deck is above 1.5 m (a wall
+## per side per segment in one trimesh a tile, layer 1; traffic detects nothing itself, a car below passes under them).
 static var deck_walls_built := 0   # smoke
 
 func _deck_walls(j: Dictionary, decks: Array) -> void:
-	var body := StaticBody3D.new()
-	body.name = "DeckWalls"
-	body.collision_layer = 1
-	body.collision_mask = 0
+	# one trimesh shape a tile (its own BVH) instead of a box per segment: 2304 boxes in run 475's view
+	var faces := PackedVector3Array()
 	for dk in decks:
 		var hw := float(dk[1]) * 0.5
 		var p: Array = dk[2]
@@ -895,17 +893,28 @@ func _deck_walls(j: Dictionary, decks: Array) -> void:
 			var L := d.length()
 			if L < 0.5:
 				continue
-			var bas := Basis.looking_at(d / L, Vector3.UP)
-			var h := 1.9 + absf(b.y - a.y)
+			var s := Vector3(-d.z, 0.0, d.x) / L * (hw + 0.15)
+			var dn := Vector3(0, -1.0, 0)
+			var up := Vector3(0, 1.4, 0)
 			for k: float in [-1.0, 1.0]:
-				var cs := CollisionShape3D.new()
-				var bx := BoxShape3D.new()
-				bx.size = Vector3(0.3, h, L + 0.6)
-				cs.shape = bx
-				var mid := (a + b) * 0.5 + bas.x * (hw + 0.15) * k
-				cs.transform = Transform3D(bas, Vector3(mid.x, (a.y + b.y) * 0.5 - 0.5, mid.z))
-				body.add_child(cs)
+				var a0 := a + s * k + dn
+				var b0 := b + s * k + dn
+				var a1 := a + s * k + up
+				var b1 := b + s * k + up
+				faces.append_array(PackedVector3Array([a0, b0, b1, a0, b1, a1]))
 				deck_walls_built += 1
+	if faces.is_empty():
+		return
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var body := StaticBody3D.new()
+	body.name = "DeckWalls"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	body.add_child(cs)
 	(j["node"] as Node3D).add_child(body)
 
 ## Roads stage 4b (2026-12-30): the player's car rides the decks. Each built tile keeps its deck
