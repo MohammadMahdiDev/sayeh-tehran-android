@@ -828,6 +828,7 @@ func _decks(j: Dictionary) -> void:
 				MeshKit.box(st, Vector3(b.x - 0.7, 0.0, b.z - 0.7), Vector3(b.x + 0.7, b.y - DECK_SLAB, b.z + 0.7), DECK_CONC)
 		decks_built += 1
 	_deck_add(j["file"], _deck_cells(decks))   # roads stage 4b
+	_deck_walls(j, decks)   # roads stage 4f
 	var mi := MeshKit.mesh_instance(st, _deck_mat)
 	mi.name = "Decks"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -872,6 +873,40 @@ func _tunnel_signs(j: Dictionary) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 220.0
 	(j["node"] as Node3D).add_child(mi)
+
+## Roads stage 4f (2026-12-30): the parapets stop the player's car where the deck is above 1.5 m (a box
+## per side per segment on layer 1; traffic detects nothing itself, a car below passes under them).
+static var deck_walls_built := 0   # smoke
+
+func _deck_walls(j: Dictionary, decks: Array) -> void:
+	var body := StaticBody3D.new()
+	body.name = "DeckWalls"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	for dk in decks:
+		var hw := float(dk[1]) * 0.5
+		var p: Array = dk[2]
+		for i in range(1, p.size() / 3):
+			var a := Vector3(p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1])
+			var b := Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])
+			if minf(a.y, b.y) < 1.5:
+				continue
+			var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+			var L := d.length()
+			if L < 0.5:
+				continue
+			var bas := Basis.looking_at(d / L, Vector3.UP)
+			var h := 1.9 + absf(b.y - a.y)
+			for k: float in [-1.0, 1.0]:
+				var cs := CollisionShape3D.new()
+				var bx := BoxShape3D.new()
+				bx.size = Vector3(0.3, h, L + 0.6)
+				cs.shape = bx
+				var mid := (a + b) * 0.5 + bas.x * (hw + 0.15) * k
+				cs.transform = Transform3D(bas, Vector3(mid.x, (a.y + b.y) * 0.5 - 0.5, mid.z))
+				body.add_child(cs)
+				deck_walls_built += 1
+	(j["node"] as Node3D).add_child(body)
 
 ## Roads stage 4b (2026-12-30): the player's car rides the decks. Each built tile keeps its deck
 ## segments in DECK_CELL cells; Car asks deck_y every physics step (player's car only).
