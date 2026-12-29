@@ -3,7 +3,9 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
-## Checklist for the next build (tutorial arrow and crashes, not tested on a phone yet)
+## Checklist for build 428 (arrow, crashes, streaming, physics stats; not tested on a phone yet)
+- [ ] Screenshot of the stats line on foot at the tower and driving: the cpu line now shows physics (obj, pairs, ticks/s).
+- [ ] Fewer hitches when new streets load (stream_cross in-frame step 5.6 -> 2.0 ms on CI).
 - [ ] Tutorial arrow: see-through and smaller, shown only while you head the wrong way.
 - [ ] Crashes: a hit car slides sideways only briefly, rolls on along its length and eases to a stop; an off-centre hit turns your own car a little.
 
