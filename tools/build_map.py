@@ -280,6 +280,10 @@ def main():
     def blocked(x, z, r):
         if not in_box(x, z, 20.0 + r) or in_clear(x, z, 1.0):
             return True
+        # Roads stage 3: the links from the cut real roads to the avenue mouth ends stay open
+        for e in avenue_ends:
+            if math.hypot(x - e[0], z - e[1]) < 40.0 + r:
+                return True
         for idk, rad in CLEAR.items():
             l = lm[idk]
             if math.hypot(x - l["x"], z - l["z"]) < rad + r:

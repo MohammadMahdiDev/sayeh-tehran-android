@@ -2324,7 +2324,9 @@ func _smoke() -> void:
 	print("SMOKE STEP7 barriers=%d pars=%s" % [barrier_count, pars_ok])
 	# F1: the railing now stands on the BRT avenue only (was four avenues, >= 100 panels); the count on
 	# that avenue, zero elsewhere, a solid body and clear traffic lanes are checked in _railing_test
-	if barrier_count < 80 or not pars_ok:
+	# roads stage 3: the railing run is AVENUE_LEN - 60 m (was 200 m on the 260 m avenue: >= 80 panels)
+	var min_barriers := int(80.0 * (Geo.AVENUE_LEN - RAILING_START - RAILING_END_GAP) / 200.0)
+	if barrier_count < min_barriers or not pars_ok:
 		print("SMOKE FAIL: step 7 barriers or pars")
 		get_tree().quit(1)
 		return
