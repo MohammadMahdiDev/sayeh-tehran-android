@@ -24,9 +24,9 @@ TILE = 640.0
 PARK_RX, PARK_RZ, ROAD_W, AVENUE_W = 100.0, 76.0, 26.0, 30.0
 # Roads stage 3 (2026-12-29): the avenues follow the real entrances (OSM at r 170: Azadi Street 2 deg,
 # Jenah 95, Lashgari 181, Saeedi 289) and are only a short mouth; the real roads take over beyond it.
-AVENUE_LEN = 80.0
+AVENUE_LEN = 140.0
 AVENUES = (2.0, 95.0, 181.0, 289.0)        # must match Geo.AVENUES
-CLEAR_RX, CLEAR_RZ = 195.0, 172.0          # no real roads inside this ellipse (the square lives there)
+CLEAR_RX, CLEAR_RZ = 260.0, 236.0          # no real roads inside this ellipse (the square lives there)
 START = (-72.0, 6.0)
 WIDTH = {"motorway": 22.0, "trunk": 18.0, "primary": 14.0, "secondary": 10.0, "link": 11.0}
 CLASSES = ["motorway", "trunk", "primary", "secondary", "link"]
