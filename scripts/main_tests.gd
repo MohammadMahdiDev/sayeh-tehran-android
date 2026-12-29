@@ -2729,6 +2729,13 @@ func _railing_test() -> String:
 	var mid: Vector3 = ((sg0[0] as Vector3) + (sg0[1] as Vector3)) * 0.5
 	var along := ((sg0[1] as Vector3) - (sg0[0] as Vector3)).normalized()
 	var across := Vector3(-along.z, 0, along.x)   # from the railing toward the eastbound lane
+	# run 435: the car stood still (max 0.0 m/s); its state before the test, then a clean car (the test is
+	# about the railing, not about what earlier tests did to cars[3])
+	print("RAILING car %s dead=%s flipped=%s start_t=%.2f mask=%d health=%.0f mode=%d" % [c.model, c.dead, c.flipped, c._start_t, c.collision_mask, c.health, c.mode])
+	if c.dead or c.health < 50.0:
+		c.repair()
+	c.flipped = false
+	c._start_t = 0.0
 	c.global_transform = Transform3D(Basis.looking_at(-across, Vector3.UP), mid + across * 6.0 + Vector3(0, 0.1, 0))
 	c.speed = 0.0
 	c.knock = Vector3.ZERO
