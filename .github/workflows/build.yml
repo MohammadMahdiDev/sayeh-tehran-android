@@ -4,6 +4,10 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      godot:
+        description: 'Godot version for a trial build on this branch (main is 4.4.1: the owner ran it on his phone; 4.5.2 to 4.8 do not open there)'
+        default: '4.4.1'
 
 permissions:
   contents: write
@@ -16,28 +20,29 @@ jobs:
       # F5: a signed release APK for Cafe Bazaar is made only when the owner has added the release keystore
       # secrets (docs/BAZAAR_LISTING_FA.md); without them this job is exactly as before
       HAS_RELEASE_KEY: ${{ secrets.RELEASE_KEYSTORE_B64 != '' }}
-      TPL: /home/runner/.local/share/godot/export_templates/4.3.stable
+      GV: ${{ inputs.godot || '4.4.1' }}
+      TPL: /home/runner/.local/share/godot/export_templates/${{ inputs.godot || '4.4.1' }}.stable
     steps:
       - uses: actions/checkout@v4
 
-      - name: Godot 4.3
+      - name: Godot ${{ inputs.godot || '4.4.1' }}
         run: |
           mkdir -p ~/godot && cd ~/godot
-          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          unzip -q g.zip && mv Godot_v4.3-stable_linux.x86_64 godot && chmod +x godot
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/${GV}-stable/Godot_v${GV}-stable_linux.x86_64.zip
+          unzip -q g.zip && mv Godot_v${GV}-stable_linux.x86_64 godot && chmod +x godot
 
       - name: Cache export templates
         id: tplcache
         uses: actions/cache@v4
         with:
           path: /home/runner/.local/share/godot/export_templates
-          key: godot-4.3-android-templates
+          key: godot-${{ inputs.godot || '4.4.1' }}-android-templates
 
       - name: Export templates (Android only)
         if: steps.tplcache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$TPL"
-          curl -sSL -o /tmp/t.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          curl -sSL -o /tmp/t.tpz https://github.com/godotengine/godot/releases/download/${GV}-stable/Godot_v${GV}-stable_export_templates.tpz
           unzip -j /tmp/t.tpz templates/android_debug.apk templates/android_release.apk templates/version.txt -d "$TPL"
           rm /tmp/t.tpz
           ls -la "$TPL"
@@ -99,7 +104,7 @@ jobs:
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p ~/.config/godot build
-          for f in editor_settings-4.3.tres editor_settings-4.tres; do
+          for f in editor_settings-4.3.tres editor_settings-4.tres editor_settings-$(echo $GV | cut -d. -f1,2).tres; do
           cat > ~/.config/godot/$f <<EOS
           [gd_resource type="EditorSettings" format=3]
 
