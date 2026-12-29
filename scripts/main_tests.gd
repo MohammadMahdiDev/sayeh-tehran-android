@@ -1482,6 +1482,19 @@ func _road_detail_test() -> String:
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
 	print("SMOKE LANEPAINT expressway_lane_dashes=%d (roads stage 6, info)" % (streamer.lane_dashes if streamer else -1))
 	print("SMOKE DECKS built=%d top=%.1f m (roads stage 4a, info)" % [Streamer.decks_built, Streamer.deck_top])
+	# roads stage 4b: a car gets on a deck at the ramp's foot heading along it, rides it up, and a car on
+	# the road below or crossing the foot stays on the ground
+	Streamer.deck_segs["_test"] = Streamer._deck_cells([[0, 10.0, [5000.0, 0.0, 5000.0, 5000.0, 6.0, 4925.0]]])
+	var foot: float = Streamer.deck_y(Vector3(5000, 0, 4999), Vector3(0, 0, -1), 0.0)
+	var up_y: float = Streamer.deck_y(Vector3(5000, 2.8, 4962.5), Vector3(0, 0, -1), 2.8)
+	var below: float = Streamer.deck_y(Vector3(5000, 0, 4962.5), Vector3(0, 0, -1), 0.0)
+	var cross: float = Streamer.deck_y(Vector3(5000, 0, 4999), Vector3(1, 0, 0), 0.0)
+	var aside: float = Streamer.deck_y(Vector3(5008, 2.8, 4962.5), Vector3(0, 0, -1), 2.8)
+	Streamer.deck_segs.erase("_test")
+	var ride_ok := foot >= 0.0 and foot < 0.2 and absf(up_y - 3.0) < 0.05 and below < 0.0 and cross < 0.0 and aside < 0.0
+	print("SMOKE DECKRIDE foot=%.2f up=%.2f below=%.1f cross=%.1f aside=%.1f ok=%s" % [foot, up_y, below, cross, aside, ride_ok])
+	if not ride_ok:
+		return "deck ride"
 	if not (stable and wear_ok and share_ok and Streamer.decals_built > 0):
 		return "road detail"
 	return ""

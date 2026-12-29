@@ -1013,6 +1013,21 @@ func _knocked(delta: float) -> bool:
 	_knock_decay(delta)
 	return true
 
+## Roads stage 4b (2026-12-30): the player's car rides the bridge decks (Streamer.deck_y); off the side
+## of a deck it falls back to the ground road. Traffic stays on the ground for now.
+var _fall_v := 0.0
+func _deck_height(delta: float) -> float:
+	var cur := global_position.y
+	var want := Streamer.deck_y(global_position, -global_transform.basis.z, cur)
+	if want >= 0.0:
+		_fall_v = 0.0
+		return want
+	if cur <= 0.0:
+		_fall_v = 0.0
+		return 0.0
+	_fall_v += 9.8 * delta
+	return maxf(cur - _fall_v * delta, 0.0)
+
 ## Phase 9g: seconds the driver has held gas or reverse without moving (wedged); the reset button
 ## shows only then.
 var stuck_t := 0.0
@@ -1136,7 +1151,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	move_and_slide()
 	_handle_hits(before)
 	_knock_decay(delta)
-	global_position.y = 0.0
+	global_position.y = _deck_height(delta) if mode == Mode.PLAYER else 0.0   # roads stage 4b
 	_spin(delta)
 
 ## Soft ground (v8): kerbs are bumps, flower beds slow the car to ~5 m/s and get flattened,

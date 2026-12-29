@@ -311,6 +311,7 @@ func _update_sets() -> void:
 
 func _free(file: String) -> void:
 	freed_total += 1
+	deck_segs.erase(file)   # roads stage 4b
 	var t: Dictionary = tiles[file]
 	if not _job.is_empty() and _job["file"] == file:
 		_drop_task(_job)
@@ -825,10 +826,65 @@ func _decks(j: Dictionary) -> void:
 				since = 0.0
 				MeshKit.box(st, Vector3(b.x - 0.7, 0.0, b.z - 0.7), Vector3(b.x + 0.7, b.y - DECK_SLAB, b.z + 0.7), DECK_CONC)
 		decks_built += 1
+	deck_segs[j["file"]] = _deck_cells(decks)   # roads stage 4b
 	var mi := MeshKit.mesh_instance(st, _deck_mat)
 	mi.name = "Decks"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	(j["node"] as Node3D).add_child(mi)
+
+## Roads stage 4b (2026-12-30): the player's car rides the decks. Each built tile keeps its deck
+## segments in DECK_CELL cells; Car asks deck_y every physics step (player's car only).
+const DECK_CELL := 32.0
+static var deck_segs := {}   # file -> {Vector2i: PackedFloat32Array of [ax, ay, az, bx, by, bz, half width]}
+
+static func _deck_cells(decks: Array) -> Dictionary:
+	var cells := {}
+	for dk in decks:
+		var hw := float(dk[1]) * 0.5
+		var p: Array = dk[2]
+		for i in range(1, p.size() / 3):
+			var seg := PackedFloat32Array([p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1], p[i * 3], p[i * 3 + 1], p[i * 3 + 2], hw])
+			for gx in range(floori((minf(seg[0], seg[3]) - hw) / DECK_CELL), floori((maxf(seg[0], seg[3]) + hw) / DECK_CELL) + 1):
+				for gz in range(floori((minf(seg[2], seg[5]) - hw) / DECK_CELL), floori((maxf(seg[2], seg[5]) + hw) / DECK_CELL) + 1):
+					var k := Vector2i(gx, gz)
+					if not cells.has(k):
+						cells[k] = PackedFloat32Array()
+					var arr: PackedFloat32Array = cells[k]
+					arr.append_array(seg)
+					cells[k] = arr
+	return cells
+
+## The deck height under p for a car heading along fwd, or -1.0 when it is not on a deck. A car gets on
+## only at a ramp's foot (deck under 0.8 m, heading along it) and stays on while the deck is within
+## 1.5 m of its height, so a car on the road below never jumps up onto the bridge.
+static func deck_y(p: Vector3, fwd: Vector3, cur_y: float) -> float:
+	var k := Vector2i(floori(p.x / DECK_CELL), floori(p.z / DECK_CELL))
+	var best := -1.0
+	for f in deck_segs:
+		var cells: Dictionary = deck_segs[f]
+		if not cells.has(k):
+			continue
+		var a: PackedFloat32Array = cells[k]
+		for i in range(0, a.size(), 7):
+			var dx := a[i + 3] - a[i]
+			var dz := a[i + 5] - a[i + 2]
+			var l2 := dx * dx + dz * dz
+			if l2 < 0.0025:
+				continue
+			var t := clampf(((p.x - a[i]) * dx + (p.z - a[i + 2]) * dz) / l2, 0.0, 1.0)
+			var ex := p.x - (a[i] + dx * t)
+			var ez := p.z - (a[i + 2] + dz * t)
+			if ex * ex + ez * ez > a[i + 6] * a[i + 6]:
+				continue
+			var y := lerpf(a[i + 1], a[i + 4], t)
+			var on := false
+			if cur_y > 0.3:
+				on = absf(y - cur_y) < 1.5
+			else:
+				on = y < 0.8 and absf((dx * fwd.x + dz * fwd.z) / sqrt(l2)) > 0.6
+			if on and y > best:
+				best = y
+	return best
 
 ## One 80 m paint cell a step, each drawn to PAINT_RANGE.
 func _commit_paint(j: Dictionary) -> bool:
