@@ -773,6 +773,62 @@ func _commit_asphalt(j: Dictionary) -> void:
 	node.add_child(tw)
 	j.erase("road_st")
 	j.erase("walk_st")
+	_decks(j)   # roads stage 4a
+
+## Roads stage 4a (2026-12-30): the bridge decks of the tile ("decks" from build_map: OSM bridge=yes with
+## layer > 0, deck at layer x 6 m, ramps at 8% along the roads they join). Display only for now: no
+## collision, the traffic stays on the ground road below. One mesh a tile (asphalt top, concrete slab
+## sides, parapets and square piers), vertex colours, no shadow: one draw call where a tile has decks.
+const DECK_SLAB := 1.0
+const DECK_WALL := 0.9
+const DECK_PIER_STEP := 24.0
+const DECK_TOP_COL := Color(0.26, 0.26, 0.27)
+const DECK_CONC := Color(0.70, 0.68, 0.64)
+static var decks_built := 0   # smoke
+static var deck_top := 0.0    # smoke: highest deck point built
+static var _deck_mat: Material
+
+func _decks(j: Dictionary) -> void:
+	var decks: Array = j["data"].get("decks", [])
+	if decks.is_empty():
+		return
+	if _deck_mat == null:
+		_deck_mat = MeshKit.material(0.85)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for dk in decks:
+		var hw := float(dk[1]) * 0.5
+		var p: Array = dk[2]
+		var since := DECK_PIER_STEP * 0.5
+		for i in range(1, p.size() / 3):
+			var a := Vector3(p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1])
+			var b := Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])
+			var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+			var L := d.length()
+			if L < 0.05:
+				continue
+			var s := Vector3(-d.z, 0.0, d.x) / L * hw
+			var up := Vector3(0, 0.06, 0)
+			var dn := Vector3(0, -DECK_SLAB, 0)
+			MeshKit.quad(st, a - s + up, b - s + up, b + s + up, a + s + up, Vector3.UP, DECK_TOP_COL)
+			MeshKit.quad(st, a - s + dn, b - s + dn, b + s + dn, a + s + dn, Vector3.DOWN, DECK_CONC)
+			for k in [-1.0, 1.0]:
+				var e := s * k
+				var e2 := s * k * ((hw + 0.3) / hw)
+				var wall := Vector3(0, DECK_WALL, 0)
+				MeshKit.quad(st, a + e2 + dn, b + e2 + dn, b + e2 + wall, a + e2 + wall, e, DECK_CONC)   # outer face
+				MeshKit.quad(st, a + e + up, b + e + up, b + e + wall, a + e + wall, -e, DECK_CONC)       # inner face
+				MeshKit.quad(st, a + e + wall, b + e + wall, b + e2 + wall, a + e2 + wall, Vector3.UP, DECK_CONC)
+			since += L
+			deck_top = maxf(deck_top, maxf(a.y, b.y))
+			if since >= DECK_PIER_STEP and b.y > 3.0:
+				since = 0.0
+				MeshKit.box(st, Vector3(b.x - 0.7, 0.0, b.z - 0.7), Vector3(b.x + 0.7, b.y - DECK_SLAB, b.z + 0.7), DECK_CONC)
+		decks_built += 1
+	var mi := MeshKit.mesh_instance(st, _deck_mat)
+	mi.name = "Decks"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(j["node"] as Node3D).add_child(mi)
 
 ## One 80 m paint cell a step, each drawn to PAINT_RANGE.
 func _commit_paint(j: Dictionary) -> bool:

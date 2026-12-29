@@ -64,19 +64,29 @@ def road_width(cls, tags):
     return round(lane_count(cls, tags) * LANE_W + 2 * EDGE_W, 1)
 
 
+def deck_level(tags):
+    """Roads stage 4a: the deck level of an OSM bridge (layer, 1 when the bridge has none); 0 on the ground."""
+    if not tags.get("bridge") or tags.get("bridge") == "no":
+        return 0
+    try:
+        return max(0, min(int(float(str(tags.get("layer", "1")).split(";")[0])), 3))
+    except ValueError:
+        return 1
+
+
 def road_source():
-    """(class, width, name, [(x, z), ...]) for every road, from the real data when it is there."""
+    """(class, width, name, [(x, z), ...], deck level) for every road, from the real data when it is there."""
     if os.path.exists(FULL):
         for osm_id, hw, name, tags, flat in json.load(open(FULL, encoding="utf-8"))["ways"]:
             cls = "link" if hw.endswith("_link") else hw
             if cls not in WIDTH:
                 continue
-            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)]
+            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], deck_level(tags)
         return
     for f in json.load(open("tools/data/tehran-roads.geojson", encoding="utf-8"))["features"]:
         cls = f["properties"].get("class", "secondary")
         yield cls, WIDTH.get(cls, 10.0), f["properties"].get("name_fa", "") or "", \
-            [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]]
+            [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]], 0
 
 
 def ring_point(a, grow):
@@ -138,6 +148,89 @@ def clip_line(pts, inside):
     return [r for r in runs if len(r) >= 2 and sum(math.dist(r[i], r[i + 1]) for i in range(len(r) - 1)) > 3.0]
 
 
+# Roads stage 4a (2026-12-30): bridge decks, display only. An OSM bridge (bridge=yes, layer > 0) is drawn
+# at DECK_H per layer; where it does not join another deck, a ramp at DECK_SLOPE runs down along the road
+# it joins (or inside the bridge when nothing joins). Output per tile: "decks": [class, width, x,y,z...].
+DECK_H, DECK_SLOPE, DECK_STEP = 6.0, 0.08, 10.0
+
+
+def make_decks(deck_src, lines):
+    ends = defaultdict(list)   # rounded end point -> [(line index, 0 or -1)]
+
+    def ek(p):
+        return (round(p[0]), round(p[1]))
+    deck_ids = {d[3] for d in deck_src}
+    for li, l in enumerate(lines):
+        for k in (0, -1):
+            ends[ek(l[3][k])].append((li, k))
+
+    def touching(p, want_deck):
+        out = []
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for li, k in ends.get((ek(p)[0] + dx, ek(p)[1] + dz), []):
+                    if (li in deck_ids) == want_deck and math.dist(lines[li][3][k], p) < 1.5:
+                        out.append((li, k))
+        return out
+
+    def ramp(p, me, length):
+        """Points from p outward along the ground roads that continue from p, up to length metres (p
+        excluded); a ramp may run over several ways (OSM splits a road at every tag change)."""
+        out, acc, seen = [], 0.0, {me}
+        for _hop in range(6):
+            cand = [(li, k) for li, k in touching(p, False) if li not in seen]
+            if not cand:
+                return out
+            li, k = min(cand, key=lambda c: CLASSES.index(lines[c[0]][0]))
+            seen.add(li)
+            pts = lines[li][3] if k == 0 else lines[li][3][::-1]
+            prev = p
+            for q in pts[1:]:
+                L = math.dist(prev, q)
+                if acc + L >= length:
+                    t = (length - acc) / max(L, 1e-6)
+                    out.append((prev[0] + (q[0] - prev[0]) * t, prev[1] + (q[1] - prev[1]) * t))
+                    return out
+                out.append(q)
+                acc += L
+                prev = q
+            p = prev
+        return out
+
+    decks = []
+    for cls, w, lvl, li in deck_src:
+        h = DECK_H * lvl
+        R = h / DECK_SLOPE
+        pts = lines[li][3]
+        joined = [bool([t for t in touching(pts[k], True) if t[0] != li]) for k in (0, -1)]
+        a = [] if joined[0] else ramp(pts[0], li, R)[::-1]
+        b = [] if joined[1] else ramp(pts[-1], li, R)
+        poly = a + list(pts) + b
+        # resample so the height is linear between points
+        fine = [poly[0]]
+        for q in poly[1:]:
+            L = math.dist(fine[-1], q)
+            n = max(1, int(math.ceil(L / DECK_STEP)))
+            p0 = fine[-1]
+            for i in range(1, n + 1):
+                fine.append((p0[0] + (q[0] - p0[0]) * i / n, p0[1] + (q[1] - p0[1]) * i / n))
+        sl = [0.0]
+        for i in range(1, len(fine)):
+            sl.append(sl[-1] + math.dist(fine[i - 1], fine[i]))
+        tot = sl[-1]
+        flat = []
+        for p, sv in zip(fine, sl):
+            y = h
+            if not joined[0]:
+                y = min(y, DECK_SLOPE * sv)
+            if not joined[1]:
+                y = min(y, DECK_SLOPE * (tot - sv))
+            flat += [round(p[0], 1), round(y, 2), round(p[1], 1)]
+        if max(flat[1::3]) >= 3.0:   # a bridge joined to nothing would be a low hump: left on the ground
+            decks.append([CLASSES.index(cls), w, flat])
+    return decks
+
+
 def main():
     lm_src = json.load(open("tools/data/tehran-landmarks.geojson", encoding="utf-8"))
     os.makedirs(OUT, exist_ok=True)
@@ -146,7 +239,8 @@ def main():
     lines = []   # [class, width, name, [(x, z), ...], stub_ends]
     exits = []   # (x, z) where a main road leaves the box (sign on the edge wall)
     stubs = []   # (x, z) where a real road was cut by the square's ellipse
-    for cls, w_road, name, pts in road_source():
+    deck_src = []   # roads stage 4a: [class, width, level, line index] of each bridge run
+    for cls, w_road, name, pts, lvl in road_source():
         for run in clip_line(pts, lambda x, z: in_box(x, z, 6.0)):
             for end in (run[0], run[-1]):
                 if not in_box(end[0], end[1], 8.0) and cls != "secondary":
@@ -155,6 +249,8 @@ def main():
                 for end in (r2[0], r2[-1]):
                     if in_clear(end[0], end[1], 1.03):
                         stubs.append(end)
+                if lvl > 0 and len(r2) > 1:
+                    deck_src.append([cls, w_road, lvl, len(lines)])
                 lines.append([cls, w_road, name, [(round(x, 1), round(z, 1)) for x, z in r2]])
 
     # ---- the hand-built square as graph geometry: ring centre line and the four avenues
@@ -428,6 +524,12 @@ def main():
             ck = k
             cur.append(pts[i + 1])
         tiles.setdefault(ck, {"roads": [], "bld": []})["roads"].append([CLASSES.index(cls), w, [c for p in cur for c in p], name])
+    decks = make_decks(deck_src, lines)
+    for dk in decks:
+        f = dk[2]
+        n = len(f) // 3
+        tiles.setdefault(tkey(f[(n // 2) * 3], f[(n // 2) * 3 + 2]), {"roads": [], "bld": []}).setdefault("decks", []).append(dk)
+    print("decks %d (top %.1f m, %d points)" % (len(decks), max([max(d[2][1::3]) for d in decks] or [0]), sum(len(d[2]) // 3 for d in decks)))
     for b in blds:
         tiles.setdefault(tkey(b[0], b[1]), {"roads": [], "bld": []})["bld"].extend(b)
     index = []
