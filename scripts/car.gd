@@ -43,7 +43,16 @@ const LANE_OFF := 2.6
 ## Phase 10z: extra metres to the right per path segment (a divided avenue's other carriageway, so the
 ## car keeps to the right-hand side; main.lane_shift); eased at SIDE_RATE m/s, -1 snaps on placement.
 var path_side := PackedFloat32Array()
-var _side := -1.0
+## the lane offset (m right of the route's centre line); -1.0 means "just placed: snap into the lane".
+## Run 415 (Godot 4.4.1, TRAFFICJUMP 2.85 m): a lane can sit left of the centre line, so a moving _side
+## could pass below 0 and the next step took it for a placement and jumped 3 m. The snap is now a flag,
+## cleared only when a caller sets _side to -1.0.
+var _side := -1.0:
+	set(v):
+		_side = v
+		if v == -1.0:
+			_side_live = false
+var _side_live := false
 ## Traffic pass (owner: "at junctions all cars come into one lane"): roads wide enough carry a second lane
 ## (assets/map/lane2.json, tools/lane2.py); lane_k 1 drives path_lane2[i] metres further right (or left).
 var lane_k := 0
@@ -1567,11 +1576,12 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	var want := LANE_OFF + (path_side[path_i] if path_i < path_side.size() else 0.0) \
 		+ (path_lane2[path_i] * float(lk) if path_i < path_lane2.size() else 0.0)
 	_side_want = want
-	var snap := _side < 0.0   # just placed: no hop check this frame
+	var snap := not _side_live   # just placed: no hop check this frame
 	if snap:
 		_carry = Vector3.ZERO   # placed: nothing to carry from where it was (smoke: a 216 m carry)
 		_carry_new = false
-	_side = want if _side < 0.0 else move_toward(_side, want, SIDE_RATE * delta)
+	_side = want if snap else move_toward(_side, want, SIDE_RATE * delta)
+	_side_live = true
 	# Phase 10cj task 13 (owner: traffic sometimes jumps): the lane offset used to follow each leg's own
 	# normal, so at every corner the car jumped sideways. Traffic pass (owner, 2026-12-27: "cars turn very
 	# artificially at junctions"): within CORNER_M of a node the car now drives a real curve, a quadratic
