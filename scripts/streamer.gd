@@ -775,6 +775,7 @@ func _commit_asphalt(j: Dictionary) -> void:
 	j.erase("road_st")
 	j.erase("walk_st")
 	_decks(j)   # roads stage 4a
+	_tunnel_signs(j)   # roads stage 4d
 
 ## Roads stage 4a (2026-12-30): the bridge decks of the tile ("decks" from build_map: OSM bridge=yes with
 ## layer > 0, deck at layer x 6 m, ramps at 8% along the roads they join). Display only for now: no
@@ -830,6 +831,46 @@ func _decks(j: Dictionary) -> void:
 	var mi := MeshKit.mesh_instance(st, _deck_mat)
 	mi.name = "Decks"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(j["node"] as Node3D).add_child(mi)
+
+## Roads stage 4d (2026-12-30): tunnels stay on the ground for now, marked by a tunnel sign at each end
+## ("signs": x, z, yaw of the way in, from build_map): a grey pole and a white square panel with a dark
+## arch, facing the cars driving in. One mesh a tile, vertex colours (the deck material).
+static var tunnel_signs_built := 0   # smoke
+
+func _tunnel_signs(j: Dictionary) -> void:
+	var sg: Array = j["data"].get("signs", [])
+	if sg.size() < 3:
+		return
+	if _deck_mat == null:
+		_deck_mat = MeshKit.material(0.85)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(0, sg.size() - 2, 3):
+		var c := Vector3(float(sg[i]), 0.0, float(sg[i + 1]))
+		var d := Vector3(sin(float(sg[i + 2])), 0.0, cos(float(sg[i + 2])))
+		var r := Vector3(-d.z, 0.0, d.x)
+		var face := c - d * 0.08
+		MeshKit.box(st, c + Vector3(-0.06, 0.0, -0.06), c + Vector3(0.06, 2.3, 0.06), Color(0.45, 0.47, 0.49))
+		var lo := Vector3(0, 2.2, 0)
+		var hi := Vector3(0, 3.1, 0)
+		MeshKit.quad(st, face - r * 0.45 + lo, face + r * 0.45 + lo, face + r * 0.45 + hi, face - r * 0.45 + hi, -d, Color(0.95, 0.95, 0.95))
+		MeshKit.quad(st, c - r * 0.45 + lo, c + r * 0.45 + lo, c + r * 0.45 + hi, c - r * 0.45 + hi, d, Color(0.45, 0.47, 0.49))
+		# the tunnel mark: a dark arch on the panel (half disc over a short rectangle)
+		var f2 := face - d * 0.01
+		var base := Vector3(0, 2.32, 0)
+		var top := Vector3(0, 2.62, 0)
+		MeshKit.quad(st, f2 - r * 0.3 + base, f2 + r * 0.3 + base, f2 + r * 0.3 + top, f2 - r * 0.3 + top, -d, Color(0.08, 0.08, 0.09))
+		for k in 8:
+			var a0 := PI * k / 8.0
+			var a1 := PI * (k + 1) / 8.0
+			MeshKit.tri(st, f2 + top, f2 + top + r * (0.3 * cos(a0)) + Vector3(0, 0.3 * sin(a0), 0),
+				f2 + top + r * (0.3 * cos(a1)) + Vector3(0, 0.3 * sin(a1), 0), -d, Color(0.08, 0.08, 0.09))
+		tunnel_signs_built += 1
+	var mi := MeshKit.mesh_instance(st, _deck_mat)
+	mi.name = "TunnelSigns"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 220.0
 	(j["node"] as Node3D).add_child(mi)
 
 ## Roads stage 4b (2026-12-30): the player's car rides the decks. Each built tile keeps its deck

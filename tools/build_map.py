@@ -81,7 +81,8 @@ def road_source():
             cls = "link" if hw.endswith("_link") else hw
             if cls not in WIDTH:
                 continue
-            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], deck_level(tags)
+            tun = tags.get("tunnel") not in (None, "", "no")
+            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], -1 if tun else deck_level(tags)
         return
     for f in json.load(open("tools/data/tehran-roads.geojson", encoding="utf-8"))["features"]:
         cls = f["properties"].get("class", "secondary")
@@ -240,6 +241,7 @@ def main():
     exits = []   # (x, z) where a main road leaves the box (sign on the edge wall)
     stubs = []   # (x, z) where a real road was cut by the square's ellipse
     deck_src = []   # roads stage 4a: [class, width, level, line index] of each bridge run
+    tunnel_src = [] # roads stage 4d: line index of each tunnel run (kept on the ground, signed)
     for cls, w_road, name, pts, lvl in road_source():
         for run in clip_line(pts, lambda x, z: in_box(x, z, 6.0)):
             for end in (run[0], run[-1]):
@@ -251,6 +253,8 @@ def main():
                         stubs.append(end)
                 if lvl > 0 and len(r2) > 1:
                     deck_src.append([cls, w_road, lvl, len(lines)])
+                elif lvl < 0 and len(r2) > 1:
+                    tunnel_src.append(len(lines))
                 lines.append([cls, w_road, name, [(round(x, 1), round(z, 1)) for x, z in r2]])
 
     # ---- the hand-built square as graph geometry: ring centre line and the four avenues
@@ -300,7 +304,7 @@ def main():
             grid[c].append(si)
     cuts = defaultdict(list)
     seen = set()
-    deck_lines = {d[3] for d in deck_src}
+    deck_lines = {d[3] for d in deck_src} | set(tunnel_src)   # 4d: a tunnel passes under, no junction either
     for c, ids in grid.items():
         for i in range(len(ids)):
             for j in range(i + 1, len(ids)):
@@ -533,6 +537,23 @@ def main():
         n = len(f) // 3
         tiles.setdefault(tkey(f[(n // 2) * 3], f[(n // 2) * 3 + 2]), {"roads": [], "bld": []}).setdefault("decks", []).append(dk)
     print("decks %d (top %.1f m, %d points)" % (len(decks), max([max(d[2][1::3]) for d in decks] or [0]), sum(len(d[2]) // 3 for d in decks)))
+    # roads stage 4d: a tunnel stays on the ground for now; a tunnel sign stands at each end, on the right
+    # of a car driving in, facing it ("signs": x, z, yaw of the way in)
+    nsign = 0
+    for li in tunnel_src:
+        w, pts = lines[li][1], lines[li][3]
+        for a, b in ((pts[0], pts[1]), (pts[-1], pts[-2])):
+            L = math.dist(a, b)
+            if L < 1.0:
+                continue
+            d = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)   # into the tunnel
+            r = (-d[1], d[0])                             # right of a car heading d (x east, z south)
+            off = w * 0.5 + 1.5
+            sx, sz = a[0] + r[0] * off - d[0] * 4.0, a[1] + r[1] * off - d[1] * 4.0
+            tiles.setdefault(tkey(sx, sz), {"roads": [], "bld": []}).setdefault("signs", []).extend(
+                [round(sx, 1), round(sz, 1), round(math.atan2(d[0], d[1]), 3)])
+            nsign += 1
+    print("tunnel signs %d (tunnels %d)" % (nsign, len(tunnel_src)))
     for b in blds:
         tiles.setdefault(tkey(b[0], b[1]), {"roads": [], "bld": []})["bld"].extend(b)
     index = []
