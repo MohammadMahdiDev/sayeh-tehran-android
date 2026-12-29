@@ -34,6 +34,12 @@ var _arm_bone := -1
 var _hand_bone := -1
 var _skip := 0
 var lod_far := false
+## Stage 2j (Azadi park on high: ~272k shadow triangles): a person's small parts (eyes, brows, lashes,
+## teeth and the like: every mesh but the body whose box is under SMALL_PART_M) cast no shadow; their
+## shadow is lost inside the head's anyway. Counted for the smoke test.
+const SMALL_PART_M := 0.3
+static var small_parts_off := 0
+static var parts_total := 0
 var ok := false
 
 static func _scene(name: String) -> PackedScene:
@@ -70,6 +76,10 @@ func build(look: Dictionary) -> void:
 	for mi in meshes:
 		mi.visibility_range_end = VIEW_M
 		mi.visibility_range_end_margin = 10.0
+		parts_total += 1
+		if mi != mesh and mi.mesh.get_aabb().size.length() < SMALL_PART_M:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			small_parts_off += 1
 		for si in mi.mesh.get_surface_count():
 			var am := mi.get_active_material(si)
 			if am is StandardMaterial3D:

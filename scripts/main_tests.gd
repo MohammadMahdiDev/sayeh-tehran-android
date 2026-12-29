@@ -1340,6 +1340,10 @@ func _quality_table_test() -> String:
 	# H10 (b): the Store autoload is off by default, says no to everything, and the double-tip button stays hidden
 	var st_ok: bool = not Store.available() and not Store.show_rewarded("double_tip") and not Store.purchase("x") and not ui.buttons["double_tip"].visible
 	print("SMOKE STORE off=%s" % st_ok)
+	# Stage 2j: people's small parts cast no shadow (the body and clothes still do)
+	print("SMOKE PEOPLESHADOW parts=%d small_off=%d" % [Person.parts_total, Person.small_parts_off])
+	if Person.small_parts_off <= 0 or Person.small_parts_off >= Person.parts_total:
+		return "people shadow parts"
 	if not st_ok:
 		return "store off"
 	# H10 (c): offline counters in their own user file: count, save, load back, and a broken file reads as zero
