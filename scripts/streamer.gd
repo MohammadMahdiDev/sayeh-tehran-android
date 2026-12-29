@@ -21,7 +21,7 @@ const ROAD_SLICE_US := 700   # v9.5 A: a roads step stops after the point that p
 ## in one step. Segments are now cut into pieces of at most ROAD_PIECE_M (a multiple of the 4 m edge and
 ## kerb pieces and of the 8 m dash period, so the paint pattern is unchanged); the inserted points get no
 ## round cap, and each piece is one point of the time-sliced roads step.
-const ROAD_PIECE_M := 16.0
+const ROAD_PIECE_M := 8.0   # H2 follow-up: was 16 (stream_cross: one roads point took up to 5.6 ms in frame)
 const BLOCK_CELL := 160.0
 const BLOCK_RANGE := 480.0
 const FURN_CELL := 80.0
