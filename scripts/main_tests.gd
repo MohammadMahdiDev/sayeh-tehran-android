@@ -1480,6 +1480,7 @@ func _road_detail_test() -> String:
 				holes += 1
 	var share_ok := patches > 200 and patches < 550 and holes > 60 and holes < 350
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
+	print("SMOKE LANEPAINT expressway_lane_dashes=%d (roads stage 6, info)" % (streamer.lane_dashes if streamer else -1))
 	if not (stable and wear_ok and share_ok and Streamer.decals_built > 0):
 		return "road detail"
 	return ""

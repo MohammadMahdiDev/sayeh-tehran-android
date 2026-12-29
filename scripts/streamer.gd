@@ -9,6 +9,9 @@ extends Node3D
 ## each 80 m paint cell committed as separate steps, one 80 m furniture cell a step, one 160 m building
 ## cell a step, then the collision boxes in chunks. A tile beyond FREE_M of both points is freed.
 
+## Roads stage 6: lane width of the real roads (tools/build_map.py LANE_W) and a count for the smoke test.
+const LANE_W := 3.3
+var lane_dashes := 0
 const DIR := "res://assets/map/"
 const LOAD_M := 900.0
 const FREE_M := 1200.0
@@ -664,14 +667,29 @@ func _roads(j: Dictionary) -> bool:
 				kk = kk1
 			j["kerb_run"] = fposmod(j.get("kerb_run", 0.0) + L, 4.0)
 		# centre dashes, the 3 on / 5 off rhythm carried over the bends
+		# Roads stage 6 (owner said yes, 2026-12-29): expressways (class 0 and 1) get a dashed line between
+		# every pair of lanes instead of one centre dash; the lane count comes from the width (stage 2:
+		# lanes x LANE_W + 1 m), so a one-lane ramp has none. Same paint mesh, no extra draw call.
 		if hw >= 4.5:
+			var offs: Array = [0.0]
+			if cls <= 1:
+				var nl := maxi(1, roundi((hw * 2.0 - 1.0) / LANE_W))
+				offs = []
+				for k in range(1, nl):
+					offs.append((float(k) - nl * 0.5) * LANE_W)
 			var s: float = j["dash"]
 			while s < L:
 				var e := minf(s + 3.0, L)
 				var m := a + d * ((s + e) * 0.5)
 				if e - s > 0.5 and not _crossing(j, m, ri, d):
-					_paint_quad(j, a + d * s, a + d * e, 0.08, py, worn(PAINT_WHITE, m))   # E4: worn
-					j["n_paint"] += 1
+					for o in offs:
+						var ov: Vector3 = side * float(o)
+						if cls <= 1 and _on_other_asphalt(j, m + ov, ri):
+							continue
+						_paint_quad(j, a + d * s + ov, a + d * e + ov, 0.08 if cls > 1 else 0.12, py, worn(PAINT_WHITE, m + ov))   # E4: worn
+						j["n_paint"] += 1
+						if cls <= 1:
+							lane_dashes += 1
 				s += 8.0
 			j["dash"] = s - L
 	return j["road_i"] >= roads.size()
