@@ -31,6 +31,51 @@ OUT = "assets/map"
 rng = random.Random(20261219)
 
 
+# Roads stage 2 (2026-12-29): real OSM ways (tools/data/tehran-roads-full.json, already game coordinates)
+# with width from the lane count. Cars keep their real size, so the width is not scaled: lanes x 3.3 m plus
+# 0.5 m each side. OSM draws divided roads as two one-way ways, so lanes is per carriageway there.
+LANE_W, EDGE_W, MAX_LANES = 3.3, 0.5, 6
+LANES_ONEWAY = {"motorway": 3, "trunk": 3, "primary": 2, "secondary": 2, "link": 1}
+LANES_TWOWAY = {"motorway": 6, "trunk": 4, "primary": 4, "secondary": 2, "link": 2}
+FULL = "tools/data/tehran-roads-full.json"
+
+
+def lane_count(cls, tags):
+    ow = tags.get("oneway", 0) != 0
+    try:
+        n = int(float(str(tags.get("lanes", "")).split(";")[0]))
+    except ValueError:
+        n = 0
+    if n <= 0:
+        n = (LANES_ONEWAY if ow else LANES_TWOWAY)[cls]
+    return max(1, min(n, MAX_LANES if ow else MAX_LANES * 2))
+
+
+def road_width(cls, tags):
+    try:
+        w = float(str(tags.get("width", "")).replace("m", "").strip())
+        if 3.0 <= w <= 40.0:
+            return round(w, 1)
+    except ValueError:
+        pass
+    return round(lane_count(cls, tags) * LANE_W + 2 * EDGE_W, 1)
+
+
+def road_source():
+    """(class, width, name, [(x, z), ...]) for every road, from the real data when it is there."""
+    if os.path.exists(FULL):
+        for osm_id, hw, name, tags, flat in json.load(open(FULL, encoding="utf-8"))["ways"]:
+            cls = "link" if hw.endswith("_link") else hw
+            if cls not in WIDTH:
+                continue
+            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)]
+        return
+    for f in json.load(open("tools/data/tehran-roads.geojson", encoding="utf-8"))["features"]:
+        cls = f["properties"].get("class", "secondary")
+        yield cls, WIDTH.get(cls, 10.0), f["properties"].get("name_fa", "") or "", \
+            [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]]
+
+
 def ring_point(a, grow):
     return ((PARK_RX + grow) * math.cos(a), -(PARK_RZ + grow) * math.sin(a))
 
@@ -91,7 +136,6 @@ def clip_line(pts, inside):
 
 
 def main():
-    roads_src = json.load(open("tools/data/tehran-roads.geojson", encoding="utf-8"))
     lm_src = json.load(open("tools/data/tehran-landmarks.geojson", encoding="utf-8"))
     os.makedirs(OUT, exist_ok=True)
 
@@ -99,10 +143,7 @@ def main():
     lines = []   # [class, width, name, [(x, z), ...], stub_ends]
     exits = []   # (x, z) where a main road leaves the box (sign on the edge wall)
     stubs = []   # (x, z) where a real road was cut by the square's ellipse
-    for f in roads_src["features"]:
-        cls = f["properties"].get("class", "secondary")
-        name = f["properties"].get("name_fa", "") or ""
-        pts = [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]]
+    for cls, w_road, name, pts in road_source():
         for run in clip_line(pts, lambda x, z: in_box(x, z, 6.0)):
             for end in (run[0], run[-1]):
                 if not in_box(end[0], end[1], 8.0) and cls != "secondary":
@@ -111,7 +152,7 @@ def main():
                 for end in (r2[0], r2[-1]):
                     if in_clear(end[0], end[1], 1.03):
                         stubs.append(end)
-                lines.append([cls, WIDTH.get(cls, 10.0), name, [(round(x, 1), round(z, 1)) for x, z in r2]])
+                lines.append([cls, w_road, name, [(round(x, 1), round(z, 1)) for x, z in r2]])
 
     # ---- the hand-built square as graph geometry: ring centre line and the four avenues
     avenue_ends = []

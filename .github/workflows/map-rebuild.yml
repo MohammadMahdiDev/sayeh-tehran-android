@@ -43,5 +43,5 @@ jobs:
           git config user.name "map-rebuild"; git config user.email "map-rebuild@users.noreply.github.com"
           git checkout -B "${{ inputs.push_branch }}"
           git add assets/map
-          git commit -m "map-rebuild: regenerated assets/map [skip ci]" || echo "nothing to commit"
+          git commit -m "Map: regenerate assets/map with the map-rebuild job" || echo "nothing to commit"
           git push origin "${{ inputs.push_branch }}"
