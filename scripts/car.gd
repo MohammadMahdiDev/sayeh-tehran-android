@@ -1054,8 +1054,12 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		# and aero hold more as speed grows (HANDLING "aero", m/s2 per m/s over 15 m/s), up to AERO_CAP
 		# times their grip, so at 120 km/h they turn inside about 60 m. Iranian cars have no aero.
 		lat_cap = minf(lat_cap + float(hd.get("aero", 0.0)) * maxf(absf(speed) - 15.0, 0.0), float(hd["grip"]) * AERO_CAP)
-		if want_lat > lat_cap:
-			turn *= lat_cap / want_lat
+		# Phone test (owner, 2026-12-29: "the cars turn far too little at speed"): the player's car holds
+		# ARCADE_GRIP times its grip sideways, so at 60 km/h a Pride turns on about 23 m (was 34 m) and at
+		# 120 km/h on about 90 m (was 137 m). Roll-over still reads the old grip (below), so tipping is unchanged.
+		var cap_turn := lat_cap * (ARCADE_GRIP if mode == Mode.PLAYER else 1.0)
+		if want_lat > cap_turn:
+			turn *= cap_turn / want_lat
 		# Phase 10cj 4b (owner: the Iranian cars rolled over far too easily, 81% of a sweep of hard turns
 		# at 60..140 km/h): the body is loaded by the pull the tyres actually give (they slide past their
 		# grip) plus a small share of what the wheel asks beyond it, and the tipping pull is TIP_MARGIN
@@ -1372,6 +1376,8 @@ const TIP_MARGIN := 1.8
 const TIP_OVER := 0.05
 const TIP_OVER_HB := 0.15
 const AERO_CAP := 2.8
+## Phone test 2026-12-29: sideways grip of the player's car over its HANDLING grip (traffic keeps 1.0)
+const ARCADE_GRIP := 1.5
 const TIP_HOLD := 0.6
 
 ## 4b: a hard side hit at speed can still roll a cheap car (the player's): struck on its flank at
