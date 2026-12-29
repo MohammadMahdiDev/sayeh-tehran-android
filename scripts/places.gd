@@ -215,7 +215,7 @@ static func _azadi_gantry() -> Node3D:
 ## Phase 10ax: the green airport sign over the Lashgari expressway (owner's pack image 05). The two
 ## carriageways run from z 13.6 to 38.5 at x -870 (map tiles); the posts stand 2.5 m off the asphalt
 ## at z 11.1 and 41.0. Westbound traffic (heading for the airport) reads three panels, eastbound one.
-const MEHRABAD_GANTRY := Vector3(-870.0, 0, 26.05)
+const MEHRABAD_GANTRY := Vector3(-870.0, 0, 30.0)   # roads stage 2: real carriageways and the Sattari ramp moved the clear band
 const MEHRABAD_HALF := 14.95
 
 ## Phase 10bm: expressway gantries placed offline from the map tiles: a long straight piece of each road,
