@@ -22,8 +22,11 @@ BOX = (-2400.0, 1740.0, -3400.0, 2280.0)   # x0, x1, z0, z1
 TILE = 640.0
 # The hand-built square (Geo): park ellipse, ring road, four avenues of AVENUE_LEN from the ring.
 PARK_RX, PARK_RZ, ROAD_W, AVENUE_W = 100.0, 76.0, 26.0, 30.0
-AVENUE_LEN = 260.0
-CLEAR_RX, CLEAR_RZ = 380.0, 355.0          # no real roads inside this ellipse (the square lives there)
+# Roads stage 3 (2026-12-29): the avenues follow the real entrances (OSM at r 170: Azadi Street 2 deg,
+# Jenah 95, Lashgari 181, Saeedi 289) and are a 140 m mouth; the real roads take over beyond it.
+AVENUE_LEN = 140.0
+AVENUES = (2.0, 95.0, 181.0, 289.0)        # must match Geo.AVENUES
+CLEAR_RX, CLEAR_RZ = 260.0, 236.0          # 4 m inside the mouth ends, as the old 260 m layout
 START = (-72.0, 6.0)
 WIDTH = {"motorway": 22.0, "trunk": 18.0, "primary": 14.0, "secondary": 10.0, "link": 11.0}
 CLASSES = ["motorway", "trunk", "primary", "secondary", "link"]
@@ -159,7 +162,7 @@ def main():
     ring_n = 72
     ring = [ring_point(math.tau * k / ring_n, ROAD_W * 0.5) for k in range(ring_n)]
     avenues = []
-    for deg in (0.0, 90.0, 180.0, 270.0):
+    for deg in AVENUES:
         a = math.radians(deg)
         d = (math.cos(a), -math.sin(a))
         s = ring_point(a, ROAD_W - 2.0)

@@ -835,7 +835,7 @@ func _spawn_cars() -> void:
 const BARRIER_GLB := "res://assets/models_sk/road_barrier.glb"
 const BARRIER_K := 0.5
 const RAILING_MIN_W := 24.0
-const RAILING_AVENUES := [0.0]      # degrees of Geo.AVENUES that qualify (see above)
+const RAILING_AVENUES := [2.0]      # degrees of Geo.AVENUES that qualify (see above)
 const RAILING_START := 20.0         # metres from the avenue mouth (ring traffic stays clear)
 const RAILING_END_GAP := 40.0       # open before the avenue end (turns onto Azadi Street)
 const RAILING_SIDE := 1.0           # metres right of the centre line, as before
