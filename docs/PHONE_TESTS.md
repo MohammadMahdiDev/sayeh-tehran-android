@@ -3,6 +3,12 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Build 420 (commit 1ee1f2b, Godot 4.4.1), 2026-12-29 (owner, two screenshots at Azadi, night, res 1.00)
+- Owner: grip better (2.2x), traffic OK.
+- Park lawn: FPS 34, 29.4 ms, draw 131 (3D+shadow 120, HUD 11), tris 208k; cpu worst process+draw 12.0, physics 16.0, render 3.1 ms; script cars 9.0 ms.
+- At the tower: FPS 38, 26.3 ms, draw 161 (3D+shadow 150, HUD 11), tris 234k; physics 12.6, render 5.4 ms; script cars 8.1 ms.
+- Reading: the phone is CPU-bound on physics and the cars' scripts, not on drawing -> H2 (30 physics ticks with interpolation, run 421+).
+
 ## Godot 4.7.2 trial (run 412, branch try-godot-4.x), 2026-12-29
 - Owner: did not run on the phone (ALI-NX1 / Adreno 710).
 - 4.6.3 (run 413): did not run either. 4.5.2 (410): did not run. 4.4.1 (409): runs. main moved to 4.4.1 (run 416 on).
