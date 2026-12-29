@@ -675,8 +675,8 @@ func _roads(j: Dictionary) -> bool:
 			if cls <= 1:
 				var nl := maxi(1, roundi((hw * 2.0 - 1.0) / LANE_W))
 				offs = []
-				for k in range(1, nl):
-					offs.append((float(k) - nl * 0.5) * LANE_W)
+				for lk in range(1, nl):
+					offs.append((float(lk) - nl * 0.5) * LANE_W)
 			var s: float = j["dash"]
 			while s < L:
 				var e := minf(s + 3.0, L)
