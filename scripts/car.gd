@@ -10,6 +10,7 @@ var mode := Mode.PARKED:
 	set(v):
 		mode = v
 		_skip_left = 0
+		_sleep_n = 0   # after build 428: leave the far-car scheduler (woken below)
 		set_physics_process(true)   # Phase 10ab: a parked car sleeps until its mode changes or it is hit
 		_update_collision()
 		if visual:
@@ -37,6 +38,9 @@ var path := PackedVector3Array():
 	set(v):
 		path = v
 		_skip_left = 0   # Phase 2e: a new route (often a car placed near the camera) re-reads its tier at once
+		if _sleep_n > 0:   # after build 428: a new route wakes a car the scheduler holds
+			_sleep_n = 0
+			set_physics_process(true)
 var path_i := 0
 var path_s := 0.0
 const LANE_OFF := 2.6
@@ -270,6 +274,7 @@ var dead: bool:
 ## (under 7 m/s) never takes the car past stage 2, so scrapes and bumps never kill the engine.
 func take_hit(closing: float, at := Vector3.INF) -> void:
 	_skip_left = 0
+	_sleep_n = 0
 	set_physics_process(true)   # Phase 10ab: wake a sleeping parked car (jolt)
 	if closing < 4.0:
 		return
@@ -852,6 +857,7 @@ const SPIN_MAX := 1.8
 ## Pushes this car (impulse already divided by mass: m/s) at world point `at`.
 func shove(dv: Vector3, at: Vector3) -> void:
 	_skip_left = 0
+	_sleep_n = 0
 	set_physics_process(true)   # Phase 10ab: wake a sleeping parked car
 	dv.y = 0.0
 	knock += dv
@@ -1529,6 +1535,7 @@ func _physics_process_timed(delta: float) -> void:
 				crash_cool = maxf(crash_cool - delta, 0.0)
 				skipped_frames += 1
 				_skip_left = (fev - (_tick + 1) % fev) % fev   # the ticks before the next one that works
+				_maybe_sleep()
 				return
 	_jolt_step(delta)
 	_reverse_lamps()
@@ -1561,6 +1568,7 @@ func _physics_process_timed(delta: float) -> void:
 	if _tick % every != 0:
 		if knock == Vector3.ZERO and not flipped and _jolt == Vector2.ZERO and _brake_hold == 0.0:
 			_skip_left = (every - 1 - _tick % every) % every
+			_maybe_sleep()
 		return
 	var near := d2 < COLLIDE_M * COLLIDE_M
 	# Phase 2f: below 60 FPS the engine runs 2+ physics ticks per drawn frame (owner's phone at Azadi: ~30 FPS).
@@ -1863,6 +1871,59 @@ func _traffic(delta: float, wheels := true) -> void:
 	global_transform = goal
 	if wheels:
 		_spin(delta)
+
+## After build 428 (owner's phone at the tower: physics 15-18 ms with 64-70 bodies and one pair, cars
+## 5.7 ms): a far street car (no collision shape) that skips its next ticks used to still get one engine
+## callback per tick. Now it turns its physics callback off and a single scheduler, run once per physics
+## tick, wakes it on the tick it works: the skipped ticks are added up at once (same _tick, _acc,
+## crash_cool and skipped_frames as before), then it steps as usual. mode, path, shove() and take_hit()
+## take it out of the scheduler (_sleep_n = 0; a stale entry is then ignored).
+static var _wake := {}        # scheduler tick -> cars due on it
+static var _sched_tick := 0
+static var _sched_on := false
+static var slept_ticks := 0   # bench: callbacks the scheduler saved
+var _sleep_n := 0             # ticks held by the scheduler (0: not held)
+var _sleep_due := -1
+
+func _maybe_sleep() -> void:
+	if _skip_left < 2 or _near or mode != Mode.TRAFFIC or not is_inside_tree():
+		return
+	if not _sched_on:
+		_sched_on = true
+		get_tree().physics_frame.connect(func(): Car._sched_step())
+	_sleep_n = _skip_left
+	_skip_left = 0
+	_sleep_due = _sched_tick + _sleep_n + 1
+	if not _wake.has(_sleep_due):
+		_wake[_sleep_due] = []
+	_wake[_sleep_due].append(self)
+	set_physics_process(false)
+
+static func _sched_step() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.paused:
+		return
+	_sched_tick += 1
+	if not _wake.has(_sched_tick):
+		return
+	var due: Array = _wake[_sched_tick]
+	_wake.erase(_sched_tick)
+	for c in due:
+		if is_instance_valid(c) and c._sleep_n > 0 and c._sleep_due == _sched_tick:
+			c._wake_up()
+
+func _wake_up() -> void:
+	var n := _sleep_n
+	_sleep_n = 0
+	var dt := get_physics_process_delta_time()
+	_tick += n
+	_acc += dt * n
+	crash_cool = maxf(crash_cool - dt * n, 0.0)
+	skipped_frames += n
+	slept_ticks += n
+	_physics_process(dt)
+	if _sleep_n == 0 and not is_physics_processing() and mode != Mode.PARKED:
+		set_physics_process(true)
 
 ## Phase 10aa: script time of this part for the HUD's cpu-by-part line (Profiler.part_line).
 func _physics_process(delta: float) -> void:
