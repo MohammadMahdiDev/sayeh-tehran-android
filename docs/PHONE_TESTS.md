@@ -3,6 +3,9 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for build 414 (commit b394fc1, not tested on a phone yet)
+- [ ] Pause menu → garage: an owned car's engine row shows its name, three gold segments, the pull and the price; the button works and the row updates.
+
 ## Checklist for build 408 (commit 105a5de, not tested on a phone yet)
 - [ ] People's shadows: only people within about 25 m cast a shadow; no popping that bothers the eye.
 - [ ] Draw calls at Azadi on high (stats line) lower than before, HUD still under 20.
