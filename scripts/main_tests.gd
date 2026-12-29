@@ -3559,6 +3559,8 @@ func _traffic_audit() -> String:
 		if step % 15 == 0:
 			for i in live.size():
 				for j in range(i + 1, live.size()):
+					if live[i].global_position.y < -40.0 or live[j].global_position.y < -40.0:
+						continue   # under the world (Car.OVERLAP_*): two hidden cars share (0, -50, 0)
 					if live[i].global_position.distance_squared_to(live[j].global_position) < 2.5 * 2.5:
 						overlaps += 1
 						if overlaps <= 6 or overlaps % 10 == 0:
