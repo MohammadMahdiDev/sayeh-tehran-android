@@ -7,6 +7,7 @@ here was tested by anyone else. Newest first.
 - Path in front of the tower: FPS 48, 20.8 ms, max 28, draw 95 (3D+shadow 85, HUD 10), tris 201k; cpu worst 13.2, physics 15.4 (obj 64, pairs 1, ticks/s 30), render 5.2 ms; script cars 5.8 ms.
 - Lawn beside the tower: FPS 44, 22.7 ms, max 29, draw 137 (3D+shadow 127, HUD 10), tris 251k; cpu worst 20.4, physics 18.0 (obj 70, pairs 1, ticks/s 30), render 2.7 ms; script cars 5.7 ms.
 - RAM 310-311 MB, VRAM 604 MB (tex 462). Tutorial arrow not visible in either shot.
+- Driving (two more screenshots, res 1.00, courier job to Tehran University): 69 km/h: FPS 58, 17.2 ms, max 22, draw 245 (3D+shadow 194, HUD 11), tris 339k; physics 9.2 (obj 28, pairs 1), render 3.1 ms; cars 1.8, stream 1.2 ms. Standing: FPS 59, 16.9 ms, draw 167, tris 197k; physics 11.3 (obj 54, pairs 1), render 3.9 ms; cars 3.5 ms. RAM 326-329 MB.
 - Reading: 64-70 active bodies with one collision pair is a cheap physics step, so the 15-18 ms is mostly the scripts that run per physics tick (cars 5.7 ms per frame is about 8 ms per tick at 44 FPS / 30 ticks) plus something in the step that is not body count (static shapes near the tower, ray queries, the player's move_and_slide). Next: split physics into script and engine step on the stats line and in BENCH, then cut the cars' per-tick cost near the player.
 
 ## Checklist for build 428 (arrow, crashes, streaming, physics stats; not tested on a phone yet)
