@@ -35,9 +35,20 @@ var _hand_bone := -1
 var _skip := 0
 var lod_far := false
 ## Stage 2j (Azadi park on high: ~272k shadow triangles): a person's small parts (eyes, brows, lashes,
-## teeth and the like: every mesh but the body whose box is under SMALL_PART of the body's) cast no shadow; their
+## teeth and the like: matched by name in SMALL_PARTS) cast no shadow; their
 ## shadow is lost inside the head's anyway. Counted for the smoke test.
-const SMALL_PART := 0.15   # of the body's box (the glTF units are not metres)
+const SMALL_PARTS := ["eye", "brow", "lash", "teeth", "tooth", "tongue"]
+static var part_names := ""   # the first person's part names, for the smoke log
+
+## A skinned part's box spans the whole skeleton, so the parts are told apart by their MakeHuman names.
+func _small_part(mi: MeshInstance3D) -> bool:
+	var n := (String(mi.name) + " " + mi.mesh.resource_name).to_lower()
+	if part_names.length() < 300:
+		part_names += String(mi.name) + ","
+	for k in SMALL_PARTS:
+		if n.contains(k):
+			return true
+	return false
 static var small_parts_off := 0
 static var parts_total := 0
 var ok := false
@@ -77,7 +88,7 @@ func build(look: Dictionary) -> void:
 		mi.visibility_range_end = VIEW_M
 		mi.visibility_range_end_margin = 10.0
 		parts_total += 1
-		if mi != mesh and mi.mesh.get_aabb().size.length() < SMALL_PART * mesh.mesh.get_aabb().size.length():
+		if mi != mesh and _small_part(mi):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			small_parts_off += 1
 		for si in mi.mesh.get_surface_count():
