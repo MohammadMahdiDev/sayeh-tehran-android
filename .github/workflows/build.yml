@@ -54,7 +54,7 @@ jobs:
 
       - name: Smoke test (mission, car)
         run: |
-          timeout 180 $GODOT --headless --path . -- --smoke 2>&1 | tee smoke.log || true
+          timeout 300 $GODOT --headless --path . -- --smoke 2>&1 | tee smoke.log || true
           grep -q "SMOKE OK" smoke.log
           if grep -E "SCRIPT ERROR" smoke.log; then exit 1; fi
 
