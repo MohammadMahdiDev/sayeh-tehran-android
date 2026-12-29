@@ -3,6 +3,16 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for the next build (tutorial arrow and crashes, not tested on a phone yet)
+- [ ] Tutorial arrow: see-through and smaller, shown only while you head the wrong way.
+- [ ] Crashes: a hit car slides sideways only briefly, rolls on along its length and eases to a stop; an off-centre hit turns your own car a little.
+
+## Build 423 (H2, Godot 4.4.1), 2026-12-29 (owner, two screenshots, res 0.60, day)
+- Owner: movement smoother, turning better, traffic much better; crashes still look mechanical; the tutorial arrow is very annoying.
+- Driving off the square: FPS 52, 19.2 ms, draw 174 (3D+shadow 98, HUD 10), tris 178k; physics 9.7, render 2.1 ms; script cars 2.9 ms.
+- On foot at the tower: FPS 47, 21.3 ms, draw 137 (3D+shadow 127, HUD 10), tris 244k; physics 17.5, render 3.6 ms; script cars 5.6 ms.
+- Against 420 (res 1.00, night): FPS 34-38 -> 47-52, cars 8-9 -> 2.9-5.6 ms. Physics at the tower still 17.5 ms (next to look at).
+
 ## Checklist for build 423 (commits 1690d93, acf861a, 0afca35, Godot 4.4.1, not tested on a phone yet)
 - [ ] H2: physics at 30 ticks with interpolation. Stats line at Azadi: physics and «cars» ms should be about half of build 420 (16.0 / 9.0 ms); FPS higher.
 - [ ] Driving, walking and cars look smooth (no stutter, no shaking camera, no streaks when a car is placed).

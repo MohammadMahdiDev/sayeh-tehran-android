@@ -348,8 +348,8 @@ func _crash_test() -> String:
 	var off_max := 0.0
 	for i in 420:
 		await get_tree().physics_frame
-		if i == 30:
-			off_max = absf(_grow_of(t.global_position) - t.lane_grow)
+		if i <= 2 * Engine.physics_ticks_per_second:   # H2: the most it got off its lane in the first 2 s
+			off_max = maxf(off_max, absf(_grow_of(t.global_position) - t.lane_grow))
 	var off := absf(_grow_of(t.global_position) - t.lane_grow)
 	print("CRASH: traffic car knocked %.1f m off its lane, %.2f m off after 7 s" % [off_max, off])
 	if off_max < 1.0:

@@ -1642,7 +1642,10 @@ static func tutor_arrow_mesh() -> ArrayMesh:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(1.0, 0.8, 0.2)
+	# owner (build 423: "the arrow is really annoying"): soft and see-through instead of solid gold
+	mat.albedo_color = Color(1.0, 0.85, 0.35, 0.45)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = false
 	m.surface_set_material(0, mat)
 	return m
 
@@ -1663,10 +1666,16 @@ func _tutor_arrow_update() -> void:
 		tutor_arrow.visible = false
 		return
 	d = d.normalized()
+	# owner (build 423): shown only while Arash heads the wrong way (more than ~35 degrees off), smaller
+	var fwd := -player.cam.global_transform.basis.z
+	var f2 := Vector2(fwd.x, fwd.z)
+	if f2.length() > 0.01 and f2.normalized().dot(Vector2(d.x, d.z)) > 0.82:
+		tutor_arrow.visible = false
+		return
 	var ahead := 6.0 if player.car else 2.5
 	tutor_arrow.visible = true
 	tutor_arrow.global_transform = Transform3D(Basis.looking_at(d, Vector3.UP), base + d * ahead + Vector3(0, 0.12, 0))
-	tutor_arrow.scale = Vector3.ONE * (1.6 if player.car else 1.0)
+	tutor_arrow.scale = Vector3.ONE * (1.0 if player.car else 0.65)
 
 func _process_timed(delta: float) -> void:
 	_dynamic_scale(delta)

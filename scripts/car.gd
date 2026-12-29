@@ -912,6 +912,10 @@ func _handle_hits(vel: Vector3) -> void:
 			var j := closing * share * 1.15
 			oc.shove(-n * j + vel.normalized() * closing * 0.05, col.get_position())
 			knock += n * closing * (1.0 - share) * 0.4
+			# build 423: an off-centre hit also turns our own car a little (it never just stops straight)
+			var r_hit := col.get_position() - global_position
+			r_hit.y = 0.0
+			knock_spin = clampf(knock_spin + r_hit.cross(n * closing * (1.0 - share)).y * 0.06, -SPIN_MAX * 0.5, SPIN_MAX * 0.5)
 			var head := absf(-global_transform.basis.z.dot(n))
 			speed *= lerpf(0.85, 0.4, head)
 			if head > 0.8 and closing > 9.0:
@@ -939,6 +943,26 @@ func _handle_hits(vel: Vector3) -> void:
 				_impact_sound(closing)
 				crashed.emit(closing)
 
+## Owner (build 423: crashes still look mechanical): a knocked car slows like one on tyres, not like a
+## sliding box. The sideways part of the knock scrubs off fast (tyres across the road), the part along
+## the car rolls on longer, and both ease out at the end instead of stopping dead; the spin eases too.
+func _knock_decay(delta: float) -> void:
+	var f := -global_transform.basis.z
+	f.y = 0.0
+	if f.length() > 0.01 and knock != Vector3.ZERO:
+		f = f.normalized()
+		var along := f * knock.dot(f)
+		var side := knock - along
+		side = side.move_toward(Vector3.ZERO, KNOCK_FRICTION * delta)
+		side -= side * minf(1.0 * delta, 1.0)
+		along = along.move_toward(Vector3.ZERO, KNOCK_FRICTION * 0.5 * delta)
+		along -= along * minf(0.9 * delta, 1.0)
+		knock = along + side
+		if knock.length() < 0.05:
+			knock = Vector3.ZERO
+	knock_spin = move_toward(knock_spin, 0.0, SPIN_FRICTION * 0.8 * delta)
+	knock_spin -= knock_spin * minf(1.2 * delta, 1.0)
+
 ## Moves a shoved car: knock velocity and spin with friction, colliding with everything.
 func _knocked(delta: float) -> bool:
 	crash_cool = maxf(crash_cool - delta, 0.0)
@@ -964,8 +988,7 @@ func _knocked(delta: float) -> bool:
 		if other is Car and before.length() > 2.0 and (other as Car).mode != Mode.PLAYER:
 			(other as Car).shove(before * 0.4, get_slide_collision(0).get_position())
 			knock *= 0.5
-	knock = knock.move_toward(Vector3.ZERO, KNOCK_FRICTION * delta)
-	knock_spin = move_toward(knock_spin, 0.0, SPIN_FRICTION * delta)
+	_knock_decay(delta)
 	return true
 
 ## Phase 9g: seconds the driver has held gas or reverse without moving (wedged); the reset button
@@ -1089,8 +1112,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	var before := velocity
 	move_and_slide()
 	_handle_hits(before)
-	knock = knock.move_toward(Vector3.ZERO, KNOCK_FRICTION * delta)
-	knock_spin = move_toward(knock_spin, 0.0, SPIN_FRICTION * delta)
+	_knock_decay(delta)
 	global_position.y = 0.0
 	_spin(delta)
 
