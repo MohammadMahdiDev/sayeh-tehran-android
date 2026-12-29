@@ -2043,8 +2043,22 @@ func _smoke() -> void:
 	var fails0 := Progress.save_fails
 	var bad_ok := not Progress.save("user://no_such_dir_xyz/s.json") and Progress.save_fails == fails0 + 1
 	var cp_ok := (not OS.is_debug_build()) or (ui.pause_box != null and ui.pause_box.find_child("Pause_copy_stats", true, false) != null)
-	print("SMOKE SAVEWARN failed_reported=%s copy_button=%s stats_len=%d" % [bad_ok, cp_ok, ui.stats_text().length()])
-	if not (bad_ok and cp_ok):
+	# review 2026-12-29: a save from a newer version is never written over by this build
+	var keep_n: Dictionary = Progress.to_dict().duplicate(true)
+	var keep_ll := Progress.last_load
+	var np := "user://smoke_newer_save.json"
+	var nf := FileAccess.open(np, FileAccess.WRITE)
+	nf.store_string(JSON.stringify({"version": Progress.VERSION + 5, "money": 777}))
+	nf.close()
+	var n_loaded := Progress.load_game(np)
+	Progress.save(np)
+	var n_text := FileAccess.get_file_as_string(np)
+	var newer_kept := not n_loaded and n_text.contains("777") and FileAccess.file_exists(np + ".older_build")
+	Progress.newer_path = ""
+	Progress.from_dict(keep_n)
+	Progress.last_load = keep_ll
+	print("SMOKE SAVEWARN failed_reported=%s copy_button=%s stats_len=%d newer_kept=%s" % [bad_ok, cp_ok, ui.stats_text().length(), newer_kept])
+	if not (bad_ok and cp_ok and newer_kept):
 		print("SMOKE FAIL: save warning or stats copy")
 		get_tree().quit(1)
 		return

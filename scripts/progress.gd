@@ -186,7 +186,11 @@ func from_dict(d: Dictionary) -> bool:
 signal save_failed
 var save_fails := 0
 
+var newer_path := ""   # a save from a newer version found here at load: kept, never written over
+
 func save(path := PATH) -> bool:
+	if path != "" and path == newer_path:
+		path += ".older_build"
 	var ok := _save(path)
 	if not ok:
 		save_fails += 1
@@ -232,6 +236,7 @@ func load_game(path := PATH) -> bool:
 	var d := _read_dict(path)
 	if d.size() > 0 and int(d.get("version", 0)) > VERSION:
 		last_load = "reset"
+		newer_path = path   # review 2026-12-29: this build's saves go beside it, never over it
 		return false
 	if d.size() > 0 and from_dict(d):
 		last_load = "ok"
