@@ -3,6 +3,10 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for build 429 (commit 9cf2bea, run 429 green; not tested on a phone yet)
+- [ ] Stats line on foot at the tower: physics and «cars» ms against build 428 (15.4-18.0 / 5.7-5.8 ms). Far street cars no longer get a physics callback on ticks they skip (CI: 7739 callbacks saved in the square scene).
+- [ ] Far traffic moves as before (no freezing or jumping cars in the distance; cars near you unchanged).
+
 ## Build 428 (commit c2d923e), 2026-12-29 (owner, two screenshots on foot at the tower, res 0.60, day; no driving screenshot, no words)
 - Path in front of the tower: FPS 48, 20.8 ms, max 28, draw 95 (3D+shadow 85, HUD 10), tris 201k; cpu worst 13.2, physics 15.4 (obj 64, pairs 1, ticks/s 30), render 5.2 ms; script cars 5.8 ms.
 - Lawn beside the tower: FPS 44, 22.7 ms, max 29, draw 137 (3D+shadow 127, HUD 10), tris 251k; cpu worst 20.4, physics 18.0 (obj 70, pairs 1, ticks/s 30), render 2.7 ms; script cars 5.7 ms.
