@@ -1481,7 +1481,7 @@ func _road_detail_test() -> String:
 	var share_ok := patches > 200 and patches < 550 and holes > 60 and holes < 350
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
 	print("SMOKE LANEPAINT expressway_lane_dashes=%d (roads stage 6, info)" % (streamer.lane_dashes if streamer else -1))
-	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d (roads stage 4a/4d, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built])
+	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
 	# roads stage 4b: a car gets on a deck at the ramp's foot heading along it, rides it up, and a car on
 	# the road below or crossing the foot stays on the ground
 	Streamer._deck_add("_test", Streamer._deck_cells([[0, 10.0, [5000.0, 0.0, 5000.0, 5000.0, 6.0, 4925.0]]]))
