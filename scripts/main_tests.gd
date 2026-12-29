@@ -3119,7 +3119,7 @@ func _handling_test() -> String:
 			c.queue_free()
 	print("SMOKE HANDLING runs=%d worst_roll_deg=%.1f (%s) foreign120_r_max=%.1f (%s) pride120_r=%.1f pride60_r=%.1f arcade_grip=%.2f" % [n, worst_roll, worst_m, foreign_r, foreign_m, pride_r, pride60_r, Car.ARCADE_GRIP])
 	# phone test 2026-12-29 (owner: the cars turn far too little at speed): a Pride turns well inside the old 137 m at 120 km/h
-	if pride_r > 105.0 or pride60_r > 28.0:
+	if pride_r > 70.0 or pride60_r > 19.0:
 		return "handling: pride turns on %.0f m at 120 km/h and %.0f m at 60 km/h (wanted tighter)" % [pride_r, pride60_r]
 	if worst_roll >= 60.0:
 		return "handling: %s rolled %.0f degrees" % [worst_m, worst_roll]
