@@ -5,7 +5,14 @@ here was tested by anyone else. Newest first.
 
 ## Godot 4.7.2 trial (run 412, branch try-godot-4.x), 2026-12-29
 - Owner: did not run on the phone (ALI-NX1 / Adreno 710).
-- 4.6.3 (run 413): did not run either. Next: 4.5.2 (410), then 4.4.1 (409).
+- 4.6.3 (run 413): did not run either. 4.5.2 (410): did not run. 4.4.1 (409): runs. main moved to 4.4.1 (run 416 on).
+- Build 417 (grip 1.5x): owner: all cars still turn too little at speed -> 2.2x (run 419).
+
+## Checklist for build 420 (commit 1ee1f2b, Godot 4.4.1, not tested on a phone yet)
+- [ ] Opens and plays on Godot 4.4.1 (no crash, no new shimmer).
+- [ ] Every car turns clearly more at speed (grip 2.2x); no new roll-overs in plain turns.
+- [ ] Traffic: no car jumps sideways mid-street.
+- [ ] Pause menu (debug): «کپی آمار» puts the stats line in the clipboard.
 
 ## Checklist for build 414 (commit b394fc1, not tested on a phone yet)
 - [ ] Pause menu → garage: an owned car's engine row shows its name, three gold segments, the pull and the price; the button works and the row updates.
