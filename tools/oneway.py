@@ -15,7 +15,7 @@ is left alone (the ring has its own one-way rule in minimap.gd).
 Output assets/map/oneway.json  {"ow": [[a, b], ...]}  edge a-b may only be driven a->b.
 Run from the repository root:  python3 tools/oneway.py   (deterministic)
 """
-import collections, json, math, sys
+import collections, json, math, os, sys
 
 MATCH_M = 4.5        # game metres (the source lines were simplified at 10 real m = 3.3 game m)
 PARALLEL = 0.9
@@ -66,10 +66,31 @@ def scc(n, adj):
     return comp
 
 
+FULL = "tools/data/tehran-roads-full.json"
+
+
+def load_ways():
+    """Roads stage 5 (2026-12-29): the graph is built from the real OSM ways themselves (stage 2), so read
+    their own oneway tags (1 forward, -1 reverse) from the same file and match tightly (the lines are the
+    graph edges, so a 2 m match never picks up the opposite carriageway). Old file as fallback."""
+    global MATCH_M
+    if not os.path.exists(FULL):
+        return json.load(open("tools/data/tehran-oneway.json", encoding="utf-8"))["ways"]
+    MATCH_M = 2.0
+    out = []
+    for _id, _hw, _name, tags, flat in json.load(open(FULL, encoding="utf-8"))["ways"]:
+        ow = int(tags.get("oneway", 0))
+        if ow == 0:
+            continue
+        pts = [[flat[i], flat[i + 1]] for i in range(0, len(flat) - 1, 2)]
+        out.append(pts if ow > 0 else pts[::-1])
+    return out
+
+
 def main():
     g = json.load(open("assets/map/graph.json", encoding="utf-8"))
     P, E = g["points"], g["edges"]
-    ways = json.load(open("tools/data/tehran-oneway.json", encoding="utf-8"))["ways"]
+    ways = load_ways()
     grid = collections.defaultdict(list)
     for w in ways:
         for k in range(len(w) - 1):
