@@ -3630,5 +3630,5 @@ func _road_block_audit() -> void:
 	arr.sort_custom(func(x, y): return x[0] > y[0])
 	for i in mini(8, arr.size()):
 		top.append("%s %d" % [arr[i][1], arr[i][0]])
-	print("SMOKE ROADBLOCK samples=%d blocked=%d top=[%s] examples=[%s]" % [samples, blocked, ", ".join(top), ", ".join(ex)])
+	print("SMOKE ROADBLOCK samples=%d blocked=%d square_boxes_left_out=%d top=[%s] examples=[%s]" % [samples, blocked, City.skipped_on_road, ", ".join(top), ", ".join(ex)])
 	streamer.stream_now(player.global_position)

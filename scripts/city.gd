@@ -227,6 +227,43 @@ const FACADES := [
 	Color(0.85, 0.80, 0.74, 0.5), Color(1.00, 0.98, 0.92, 0.0), Color(0.80, 0.72, 0.66, 0.5), Color(0.88, 0.90, 0.92, 1.0),
 ]
 
+## Owner 2026-12-29 ("a wall in the middle of the street"): the real roads that join the hand-built avenues
+## (graph links, tools/build_map.py) ran straight through the boxes of the square's building rows. A box
+## within ROAD_CLEAR of any graph edge near the square is left out (its drawing and its collision).
+const ROAD_CLEAR := 6.0
+static var skipped_on_road := 0
+static var _sq_segs: Array = []
+static func _load_square_roads() -> void:
+	_sq_segs.clear()
+	skipped_on_road = 0
+	if not FileAccess.file_exists("res://assets/map/graph.json"):
+		return
+	var g: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/graph.json", FileAccess.READ).get_as_text())
+	var P: Array = g["points"]
+	for e in g["edges"]:
+		var a := Vector3(float(P[int(e[0])][0]), 0.0, float(P[int(e[0])][1]))
+		var b := Vector3(float(P[int(e[1])][0]), 0.0, float(P[int(e[1])][1]))
+		if a.length() < 560.0 or b.length() < 560.0:
+			_sq_segs.append([a, b])
+
+static func _on_square_road(centre: Vector3, basis: Basis, w: float, d: float) -> bool:
+	var inv := basis.inverse()
+	var c := Vector3(centre.x, 0.0, centre.z)
+	var reach := maxf(w, d) * 0.5 + ROAD_CLEAR
+	for sg in _sq_segs:
+		var a: Vector3 = sg[0]
+		var b: Vector3 = sg[1]
+		var cp := Geometry3D.get_closest_point_to_segment(c, a, b)
+		if cp.distance_to(c) > reach:
+			continue
+		var L := a.distance_to(b)
+		var n := maxi(1, int(ceil(L / 1.5)))
+		for k in n + 1:
+			var lp := inv * (a.lerp(b, float(k) / n) - c)
+			if absf(lp.x) < w * 0.5 + ROAD_CLEAR and absf(lp.z) < d * 0.5 + ROAD_CLEAR:
+				return true
+	return false
+
 static func _buildings(root: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1357
@@ -235,6 +272,7 @@ static func _buildings(root: Node3D) -> void:
 	var body := StaticBody3D.new()
 	body.name = "Buildings"
 	root.add_child(body)
+	_load_square_roads()
 	# Front row facing the square
 	var a := 0.0
 	while a < TAU:
@@ -248,6 +286,10 @@ static func _buildings(root: Node3D) -> void:
 			var out := Vector3(p.x / pow(Geo.PARK_RX + grow, 2), 0, p.z / pow(Geo.PARK_RZ + grow, 2)).normalized()
 			var centre := p + out * (d * 0.5)
 			var basis := Basis.looking_at(-out, Vector3.UP)
+			if _on_square_road(centre, basis, w, d):
+				a += (w + 3.0) / maxf(radius, 1.0)
+				skipped_on_road += 1
+				continue
 			var t := Transform3D(basis * Basis.from_scale(Vector3(w, h, d)), centre + Vector3(0, h * 0.5, 0))
 			xforms.append(t)
 			cols.append(FACADES[rng.randi() % FACADES.size()])
@@ -272,6 +314,10 @@ static func _buildings(root: Node3D) -> void:
 				var h := rng.randf_range(12.0, 42.0)
 				var centre = start + dir * (along + w * 0.5) + side * s * (Geo.AVENUE_W * 0.5 + 7.0 + d * 0.5)
 				var basis := Basis.looking_at(-side * s, Vector3.UP)
+				if _on_square_road(centre, basis, w, d):
+					along += w + rng.randf_range(2.0, 10.0)
+					skipped_on_road += 1
+					continue
 				xforms.append(Transform3D(basis * Basis.from_scale(Vector3(w, h, d)), centre + Vector3(0, h * 0.5, 0)))
 				cols.append(FACADES[rng.randi() % FACADES.size()])
 				if along < 260.0:
