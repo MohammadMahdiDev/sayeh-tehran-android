@@ -1487,7 +1487,7 @@ func _road_piece_test() -> String:
 		if f == 0:
 			originals += 1
 	print("SMOKE ROADPIECE points=%d originals=%d longest=%.1f m (max %.0f)" % [pp.size() / 2, originals, longest, Streamer.ROAD_PIECE_M])
-	if originals != 3 or longest > Streamer.ROAD_PIECE_M + 0.01 or ins[0] != 0 or ins[ins.size() - 1] != 0 or pp.size() / 2 != 9:
+	if originals != 3 or longest > Streamer.ROAD_PIECE_M + 0.01 or ins[0] != 0 or ins[ins.size() - 1] != 0 or pp.size() / 2 != 3 + (ceili(99.5 / Streamer.ROAD_PIECE_M) - 1) + (ceili(9.5 / Streamer.ROAD_PIECE_M) - 1):   # 9 at 16 m, 16 at 8 m
 		return "roadpiece: long segments not cut"
 	return ""
 
