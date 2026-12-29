@@ -311,7 +311,7 @@ func _update_sets() -> void:
 
 func _free(file: String) -> void:
 	freed_total += 1
-	deck_segs.erase(file)   # roads stage 4b
+	_deck_add(file, {})   # roads stage 4b
 	var t: Dictionary = tiles[file]
 	if not _job.is_empty() and _job["file"] == file:
 		_drop_task(_job)
@@ -826,7 +826,7 @@ func _decks(j: Dictionary) -> void:
 				since = 0.0
 				MeshKit.box(st, Vector3(b.x - 0.7, 0.0, b.z - 0.7), Vector3(b.x + 0.7, b.y - DECK_SLAB, b.z + 0.7), DECK_CONC)
 		decks_built += 1
-	deck_segs[j["file"]] = _deck_cells(decks)   # roads stage 4b
+	_deck_add(j["file"], _deck_cells(decks))   # roads stage 4b
 	var mi := MeshKit.mesh_instance(st, _deck_mat)
 	mi.name = "Decks"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -836,6 +836,21 @@ func _decks(j: Dictionary) -> void:
 ## segments in DECK_CELL cells; Car asks deck_y every physics step (player's car only).
 const DECK_CELL := 32.0
 static var deck_segs := {}   # file -> {Vector2i: PackedFloat32Array of [ax, ay, az, bx, by, bz, half width]}
+static var deck_any := {}    # roads stage 4c: Vector2i -> number of loaded tiles with deck segments in that cell
+
+## Sets (or, with {}, drops) one tile's deck cells and keeps deck_any in step.
+static func _deck_add(file: String, cells: Dictionary) -> void:
+	if deck_segs.has(file):
+		for k in deck_segs[file]:
+			deck_any[k] = int(deck_any.get(k, 1)) - 1
+			if int(deck_any[k]) <= 0:
+				deck_any.erase(k)
+		deck_segs.erase(file)
+	if cells.is_empty():
+		return
+	deck_segs[file] = cells
+	for k in cells:
+		deck_any[k] = int(deck_any.get(k, 0)) + 1
 
 static func _deck_cells(decks: Array) -> Dictionary:
 	var cells := {}
@@ -859,6 +874,8 @@ static func _deck_cells(decks: Array) -> Dictionary:
 ## 1.5 m of its height, so a car on the road below never jumps up onto the bridge.
 static func deck_y(p: Vector3, fwd: Vector3, cur_y: float) -> float:
 	var k := Vector2i(floori(p.x / DECK_CELL), floori(p.z / DECK_CELL))
+	if not deck_any.has(k):
+		return -1.0
 	var best := -1.0
 	for f in deck_segs:
 		var cells: Dictionary = deck_segs[f]

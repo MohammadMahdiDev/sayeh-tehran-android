@@ -1690,6 +1690,8 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	if p == Vector3.INF:
 		p = a.lerp(b, clampf(path_s / maxf(seg, 0.01), 0.0, 1.0)) + Vector3(-dd.z, 0, dd.x) * _side
 	p.y = 0.0
+	if not Streamer.deck_any.is_empty():   # roads stage 4c: traffic rides the bridge decks too
+		p.y = maxf(Streamer.deck_y(p, dd, global_position.y), 0.0)
 	# Review fix 1: a new route that turns off the old one starts on a different lane point; the gap is
 	# carried and closed at CARRY_RATE m/s so the car slides over instead of hopping
 	if _carry_new:

@@ -300,6 +300,7 @@ def main():
             grid[c].append(si)
     cuts = defaultdict(list)
     seen = set()
+    deck_lines = {d[3] for d in deck_src}
     for c, ids in grid.items():
         for i in range(len(ids)):
             for j in range(i + 1, len(ids)):
@@ -307,6 +308,8 @@ def main():
                 if (a, b) in seen:
                     continue
                 seen.add((a, b))
+                if (segs[a][3] in deck_lines) != (segs[b][3] in deck_lines):
+                    continue   # roads stage 4c: a bridge passes over the road below, no junction there
                 r = seg_inter(segs[a][0], segs[a][1], segs[b][0], segs[b][1])
                 if r:
                     p = (segs[a][0][0] + r[0] * (segs[a][1][0] - segs[a][0][0]),
