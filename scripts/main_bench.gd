@@ -78,6 +78,8 @@ func bench() -> String:
 	print("BENCH stream_cross tiles_built=%d slowest_step=%.1f ms (%s, loading included) in_frame_slowest_step=%.2f ms (%s) max_build_per_frame=%.2f ms budget=%.1f (CPU, relative)" % [
 		streamer.built_total, streamer.slowest_step_ms, Streamer.STAGES[maxi(streamer.slowest_stage, 0)],
 		streamer.frame_step_ms, ("models" if streamer.frame_step_stage == -2 else Streamer.STAGES[maxi(streamer.frame_step_stage, 0)]), streamer.max_frame_build_ms, Streamer.BUDGET_MS])
+	var bs: Array = streamer.build_ms_stats()
+	print("BENCH stream_build p50=%.2f p95=%.2f p99=%.2f ms over_budget=%d of %d frames budget=%.1f (CPU, relative)" % [bs[0], bs[1], bs[2], bs[3], bs[4], Streamer.BUDGET_MS])
 	print("BENCH models slowest_step=%.2f ms (state %d, %s)" % [ModelsV2.slowest[0], ModelsV2.slowest[1], ModelsV2.slowest[2]])
 	player.global_position = START_POS
 	Engine.max_fps = old_fps

@@ -114,6 +114,7 @@ var slowest_stage := -1    # index into STAGES
 var frame_step_ms := 0.0   # slowest single step inside the per-frame budget (gameplay)
 var frame_step_stage := -1
 var max_frame_build_ms := 0.0  # most build time spent in one frame (gameplay)
+var build_ms_samples: PackedFloat32Array = []   # Review fix 2: per-frame build time of frames that built (bench p95; the max alone is CI noise)
 var _step_avg_us := 300.0  # running mean of one step's cost (budget planning)
 var furniture_total := 0   # trees and lamps placed on streamed streets (v9.4)
 var joub_total := 0        # Phase 10m: joub_chenar pieces placed (smoke test)
@@ -277,6 +278,8 @@ func _process_timed(delta: float) -> void:
 	var used := (Time.get_ticks_usec() - t0) / 1000.0
 	if used > max_frame_build_ms:
 		max_frame_build_ms = used
+	if used > 0.05 and build_ms_samples.size() < 20000:
+		build_ms_samples.append(used)
 	_bake_step()
 
 var _stage_us := {}   # stage -> estimated microseconds of its next step
@@ -940,7 +943,7 @@ static func joub_on() -> bool:
 
 ## Phase 10ah (roadmap 2-3): planned over several steps, a slice of roads a step (FURN_SLICE_US), the
 ## plan kept in the job between steps (one tile's whole plan took 20 ms in one frame on the CI CPU).
-const FURN_SLICE_US := 1500
+const FURN_SLICE_US := 1000   # Review fix 2: was 1500 (furn_plan 1.89 ms in run 427)
 
 func _furniture_plan(j: Dictionary) -> bool:
 	var t_in := Time.get_ticks_usec()
@@ -1191,6 +1194,19 @@ static func _road_grid(roads: Array) -> Dictionary:
 						g[key] = []
 					g[key].append([a, b, hw, i])
 	return g
+
+## Review fix 2: [p50, p95, p99, frames over budget, frames] of the per-frame build time.
+func build_ms_stats() -> Array:
+	var a := Array(build_ms_samples)
+	if a.is_empty():
+		return [0.0, 0.0, 0.0, 0, 0]
+	a.sort()
+	var n := a.size()
+	var over := 0
+	for v in a:
+		if v > BUDGET_MS:
+			over += 1
+	return [a[int(n * 0.5)], a[mini(int(n * 0.95), n - 1)], a[mini(int(n * 0.99), n - 1)], over, n]
 
 ## True when q lies on a road of the grid (within its half width + margin), road `skip` aside.
 static func _on_road(g: Dictionary, q: Vector3, skip: int, margin: float) -> bool:
