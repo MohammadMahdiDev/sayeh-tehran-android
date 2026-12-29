@@ -3,6 +3,13 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for build 408 (commit 105a5de, not tested on a phone yet)
+- [ ] People's shadows: only people within about 25 m cast a shadow; no popping that bothers the eye.
+- [ ] Draw calls at Azadi on high (stats line) lower than before, HUD still under 20.
+
+## Godot trial APKs (branch try-godot-4.x, not tested on a phone yet; links in Issue #1)
+- [ ] 4.7.2 (run 412) opens and plays without a crash. If it crashes: 4.6.3 (run 413), then 4.5.2 (410), then 4.4.1 (409).
+
 ## Checklist for build 403 (commit 4a398b3, not tested on a phone yet)
 - [ ] Driving: the three-dot tools button opens radio, horn and camera, and closes after 5 s; at most 10 buttons on screen.
 - [ ] «برگرداندن ماشین» appears only when the car is stuck or wrecked.
