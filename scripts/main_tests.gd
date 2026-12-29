@@ -2465,6 +2465,8 @@ func _tb_step(c: Car, thr: float, n: int, keep: Transform3D, hold_v := -1.0) -> 
 
 func _turbo_test() -> String:
 	var c: Car = cars[3]
+	if c.dead:
+		c.repair()   # runs 436/437: an earlier test left cars[3] wrecked (health 0), and a dead engine gets no boost
 	var keep := c.global_transform
 	var keep_m := c.model
 	var keep_dmg: int = c.damage_level
