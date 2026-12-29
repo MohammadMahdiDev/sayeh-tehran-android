@@ -2022,8 +2022,28 @@ func _smoke() -> void:
 	for row in garage_rows():
 		if String(row[0]).begins_with("up:"):
 			rows_up += 1
+	# garage polish: the upgrade row draws the level as three segments, all gold at the top level
+	var seg_gold := -1
+	var full_off := false
+	if ui.garage_box:
+		ui.refresh_garage()
+		var ur := ui.garage_box.find_child("Upg_pride", false, false)
+		if ur:
+			seg_gold = 0
+			for cr in ur.find_children("*", "ColorRect", true, false):
+				if (cr as ColorRect).color == TouchUI.GOLD:
+					seg_gold += 1
+			var ub := ur.get_child(0) as Button
+			full_off = ub != null and ub.disabled
 	Progress.from_dict(keep_p)
+	if ui.garage_box:
+		ui.refresh_garage()
+	print("SMOKE GARAGEUI upgrade_row_gold=%d full_disabled=%s" % [seg_gold, full_off])
 	print("SMOKE PROGRESS4 daily=%s upgrades=%s costs=%s garage_upgrade_rows=%d" % [daily_ok, up_ok, costs, rows_up])
+	if ui.garage_box and not (seg_gold == Progress.UPG_MAX and full_off):
+		print("SMOKE FAIL: garage upgrade row")
+		get_tree().quit(1)
+		return
 	if not (daily_ok and up_ok and rows_up == 1):
 		print("SMOKE FAIL: daily reward or upgrades")
 		get_tree().quit(1)

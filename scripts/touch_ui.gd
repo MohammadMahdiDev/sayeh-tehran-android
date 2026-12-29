@@ -1295,6 +1295,9 @@ func refresh_garage() -> void:
 	for ch in garage_box.get_children():
 		ch.queue_free()
 	for r in garage_rows.call():
+		if String(r[0]).begins_with("up:"):
+			garage_box.add_child(_upgrade_row(String(r[0]), bool(r[2])))
+			continue
 		var b := Button.new()
 		b.text = r[1]
 		b.disabled = not r[2]
@@ -1306,6 +1309,54 @@ func refresh_garage() -> void:
 			button.emit("garage_" + model)
 			refresh_garage())
 		garage_box.add_child(b)
+
+## Garage polish (idea from the service-area screens in OpenGame GUI, redrawn here): an engine upgrade is a
+## row read right to left: the part's name, its level as three segments, what it gives now, and the price
+## on the button. Only in the pause menu (no in-play HUD draws). The row's id and behaviour are as before.
+func _upgrade_row(id: String, can: bool) -> HBoxContainer:
+	var m := id.substr(3)
+	var lv := Progress.upgrade_level(m)
+	var row := HBoxContainer.new()
+	row.name = "Upg_" + m
+	row.add_theme_constant_override("separation", 10)
+	row.custom_minimum_size = Vector2(0, 50)
+	# children left to right; the eye reads them right to left
+	var b := Button.new()
+	b.add_theme_font_override("font", font_r)
+	b.add_theme_font_size_override("font_size", 22)
+	b.custom_minimum_size = Vector2(230, 50)
+	if lv >= Progress.UPG_MAX:
+		b.text = "کامل"
+		b.disabled = true
+	else:
+		b.text = "ارتقا: %s هزار" % Progress.fa_num(Progress.upgrade_cost(m))
+		b.disabled = not can
+	b.pressed.connect(func():
+		button.emit("garage_" + id)
+		refresh_garage())
+	row.add_child(b)
+	var eff := _label(font_r, 20, HORIZONTAL_ALIGNMENT_CENTER)
+	eff.text = "شتاب +%s٪" % Progress.fa_num(int(round(Progress.UPG_STEP * 100.0 * lv)))
+	eff.custom_minimum_size = Vector2(120, 0)
+	eff.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(eff)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 4)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for k in Progress.UPG_MAX:
+		var seg := ColorRect.new()
+		seg.custom_minimum_size = Vector2(34, 14)
+		seg.color = GOLD if (Progress.UPG_MAX - 1 - k) < lv else Color(0.22, 0.23, 0.25)   # fills from the right
+		seg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.add_child(seg)
+	row.add_child(bar)
+	var nm := _label(font_b, 22, HORIZONTAL_ALIGNMENT_RIGHT)
+	var gr: Dictionary = Progress.garage_row(m)
+	nm.text = "موتور %s" % String(gr.get("fa", m))
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(nm)
+	return row
 
 func _slider_row(box: Control, title: String, value: float, lo: float, hi: float, set_fn: Callable) -> void:
 	var l := _label(font_b, 22, HORIZONTAL_ALIGNMENT_RIGHT)
