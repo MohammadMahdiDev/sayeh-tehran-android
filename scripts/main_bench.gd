@@ -26,8 +26,37 @@ func _bench_view(label: String, frames: int) -> String:
 		Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), _traffic_shapes()]
 	print(line)
 	print("BENCH parts %s ms/frame: %s (CPU, relative)" % [label, Profiler.part_line()])
+	print("BENCH physproc %s %s" % [label, _proc_census()])
 	Profiler.force = false
 	return line
+
+## Review fix 2 (phone 430: physics 13-26 ms, of it cars 2-8.5): which scripts tick in the physics step and
+## in the frame, by node count (script file -> count, the top 8 of each), to find the untimed rest.
+func _proc_census() -> String:
+	var ph := {}
+	var pr := {}
+	var stack: Array[Node] = [get_tree().root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		var sc: Script = n.get_script()
+		var key: String = sc.resource_path.get_file() if sc != null else n.get_class()
+		if n.is_physics_processing():
+			ph[key] = int(ph.get(key, 0)) + 1
+		if n.is_processing() and sc != null:
+			pr[key] = int(pr.get(key, 0)) + 1
+	return "physics_process=[%s] process=[%s]" % [_top8(ph), _top8(pr)]
+
+static func _top8(d: Dictionary) -> String:
+	var a: Array = []
+	for k in d:
+		a.append([int(d[k]), String(k)])
+	a.sort_custom(func(x, y): return x[0] > y[0])
+	var out := PackedStringArray()
+	for i in mini(8, a.size()):
+		out.append("%s %d" % [a[i][1], a[i][0]])
+	return ", ".join(out)
 
 func bench() -> String:
 	var old_fps := Engine.max_fps
@@ -65,6 +94,14 @@ func bench() -> String:
 	# 3) on foot in the park
 	player.global_position = Geo.ring_point(deg_to_rad(225.0), -24.0)
 	out.append(await _bench_view("foot_park", 300))
+	# Review fix 2: in a car standing on the park path near the tower (phone 430: physics 25.9 ms, cars 8.5)
+	var pp := player.global_position
+	player.enter(cars[3], true)
+	player.bot = false
+	cars[3].global_transform = Transform3D(Basis(), pp + Vector3(0, 0.6, 0))
+	cars[3].speed = 0.0
+	out.append(await _bench_view("car_park", 300))
+	player.leave(true)
 	# 4) v9.3 gate 3: streaming under stress, the focus crossing the map at 5 m a frame (~1100 km/h at 60 FPS)
 	var p0 := Vector3(-2200, 0.1, -20)   # Phase 10j: map at 1:3
 	player.global_position = p0
