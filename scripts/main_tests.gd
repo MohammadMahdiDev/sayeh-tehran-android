@@ -3369,6 +3369,15 @@ func _test_walker_life() -> String:
 		if (w["body"] as Person).visible and (w["line"] as PackedVector3Array).size() >= 2 and int(w["st"]) == StreetWalkers.WALK:
 			vis.append(w)
 	if vis.size() < 3:
+		# roads stage 3 (build 459: 18 placed, fewer than 3 walking at that instant): walkers placed on a
+		# line but resting in another state (shop stop, talk) are set walking for the checks below
+		for w in sw.walkers:
+			if vis.size() >= 3:
+				break
+			if (w["body"] as Person).visible and (w["line"] as PackedVector3Array).size() >= 2 and not vis.has(w):
+				w["st"] = StreetWalkers.WALK
+				vis.append(w)
+	if vis.size() < 3:
 		return "walker life: fewer than 3 walkers placed"
 	var w0: Dictionary = vis[0]
 	sw.start_shop(w0)
