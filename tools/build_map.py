@@ -304,7 +304,10 @@ def main():
             grid[c].append(si)
     cuts = defaultdict(list)
     seen = set()
-    deck_lines = {d[3] for d in deck_src} | set(tunnel_src)   # 4d: a tunnel passes under, no junction either
+    # 4d tried leaving tunnels out of the junctions too, but at the Ostad Moein underpass its graph edges
+    # then ran beside the boulevard's and cars of both queued on one spot (run 472: 52 overlaps), so a
+    # tunnel crossing stays a junction for now; only bridges are left out.
+    deck_lines = {d[3] for d in deck_src}
     for c, ids in grid.items():
         for i in range(len(ids)):
             for j in range(i + 1, len(ids)):
