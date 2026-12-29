@@ -1,0 +1,22 @@
+name: osm-roads
+# Owner 2026-12-29: streets and expressways must match real Tehran (shape, direction, width).
+# Manual job: pulls OpenStreetMap road ways (motorway..secondary + links) with their full tags
+# (lanes, width, oneway, bridge, tunnel, layer, turn:lanes, junction) for the game area and
+# uploads them as an artifact. The game itself stays offline: the result is baked into the repo.
+on:
+  workflow_dispatch:
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch from Overpass (retries over mirrors)
+        run: python3 tools/osm/fetch_roads.py tehran-roads-full.json
+      - name: Tag stats
+        run: python3 tools/osm/fetch_roads.py --stats tehran-roads-full.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tehran-roads-full
+          path: tehran-roads-full.json
+          retention-days: 30
