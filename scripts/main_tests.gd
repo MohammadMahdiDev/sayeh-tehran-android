@@ -3535,6 +3535,8 @@ func _traffic_audit() -> String:
 		TrafficLights.clock = fposmod(TrafficLights.clock + dt, TrafficLights.CYCLE * 1000.0)
 		_lead_grid_frame = -1
 		for c in live:
+			if c.global_position.y < -40.0:
+				continue   # sent back under the world (Car.OVERLAP_*): not in the street until placed again
 			var f0 := -c.global_transform.basis.z
 			c._traffic(dt, false)
 			var f1 := -c.global_transform.basis.z
@@ -3561,7 +3563,7 @@ func _traffic_audit() -> String:
 							var fi := -live[i].global_transform.basis.z
 							var fj := -live[j].global_transform.basis.z
 							print("TRAFFICAUDIT overlap t=%.1f %s %s at %s dot=%.2f v=%.1f/%.1f yield=%.1f/%.1f" % [step * dt, live[i].name, live[j].name, live[i].global_position, fi.dot(fj), live[i].speed, live[j].speed, live[i].yield_t, live[j].yield_t])
-	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f yield_steps=%d (30 s)" % [live.size(), lane2, overlaps, stuck, worst_yaw, yields])
+	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f yield_steps=%d overlap_recycled=%d (30 s)" % [live.size(), lane2, overlaps, stuck, worst_yaw, yields, Car.overlap_recycled])
 	if overlaps >= 20 or stuck > 0 or worst_yaw >= 0.3:
 		return "traffic audit: overlaps=%d stuck10s=%d worst_yaw_step=%.2f" % [overlaps, stuck, worst_yaw]
 	return ""

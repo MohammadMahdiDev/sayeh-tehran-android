@@ -172,6 +172,11 @@ func _horn_plan(plan: Array, stream: AudioStream) -> void:
 
 ## Where the camera is (set by main once per frame): traffic far from it updates less often.
 static var focus := Vector3.ZERO
+const OVERLAP_M := 2.5
+const OVERLAP_S := 1.0
+const OVERLAP_HIDE_M := 40.0
+static var overlap_recycled := 0
+var _overlap_t := 0.0
 const NEAR_M := 60.0     # every physics frame
 ## Review stage 2a (owner's phone at Azadi park: physics 17.8 ms): a street car keeps its collision
 ## shape (and so its place in the physics world) only within COLLIDE_M of the camera (was NEAR_M, 60 m);
@@ -1854,6 +1859,23 @@ func _traffic(delta: float, wheels := true) -> void:
 			if randf() < (0.6 if lead.z > 0.5 else 0.2) and global_position.distance_squared_to(focus) < NEAR_M * NEAR_M:
 				honk()
 	speed = move_toward(speed, target, (ACCEL if target > speed else (PULL_DECEL if pull_over else BRAKE)) * delta)
+	# Roads stage 5 follow-up (main builds 450/453: two street cars stood inside each other on the south
+	# ring for the whole 30 s audit): a slow street car whose centre stays within OVERLAP_M of the car ahead
+	# for OVERLAP_S, out of the player's near view, goes back under the world; the street update places it
+	# again on a free spot (Main._spot_free), so cars never stay stuck inside each other.
+	if street_car and path.size() >= 2 and absf(speed) < 1.0 and lead_car != null and is_instance_valid(lead_car) \
+			and global_position.distance_squared_to(lead_car.global_position) < OVERLAP_M * OVERLAP_M:
+		_overlap_t += delta
+		if _overlap_t > OVERLAP_S and global_position.distance_squared_to(focus) > OVERLAP_HIDE_M * OVERLAP_HIDE_M:
+			_overlap_t = 0.0
+			overlap_recycled += 1
+			path = PackedVector3Array()
+			speed = 0.0
+			global_position = Vector3(0, -50, 0)
+			reset_physics_interpolation()
+			return
+	else:
+		_overlap_t = 0.0
 	if path.size() >= 2:
 		street_car = true
 		_follow_path(delta, wheels)
