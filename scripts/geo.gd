@@ -9,9 +9,11 @@ const ROAD_W := 26.0
 const WALK_W := 9.0
 const AVENUE_W := 30.0
 ## v9.3 gate 3: the avenues end where the real streets (assets/map, tools/build_map.py) take over.
-const AVENUE_LEN := 260.0
-## Avenues leave the ring at these angles (degrees, 0 = east, 90 = north).
-const AVENUES := [0.0, 90.0, 180.0, 270.0]
+## Roads stage 3 (2026-12-29): only a short mouth; the real OSM roads (tools/build_map.py) take over beyond it.
+const AVENUE_LEN := 80.0
+## Avenues leave the ring at these angles (degrees, 0 = east, 90 = north): the real entrances
+## (Azadi Street, Jenah, Lashgari, Saeedi). Must match AVENUES in tools/build_map.py.
+const AVENUES := [2.0, 95.0, 181.0, 289.0]
 ## Milad from tools/data/tehran-landmarks.geojson (game_x_1_5, game_z_1_5): the real place at scale 1:5.
 const MILAD := Vector3(1123.3, 0, -1658.3)   # Phase 10j: map at 1:3 (was 674, -995 at 1:5)
 ## Chosen so the line of sight to Milad passes clear of Azadi Tower.
