@@ -853,6 +853,9 @@ const KNOCK_FRICTION := 8.0   # 4b: was 7 (sliding tyres hold about 0.8 g)
 const SPIN_FRICTION := 3.5    # 4b: was 3
 const KNOCK_MAX := 9.0
 const SPIN_MAX := 1.8
+const HIT_COOL := 0.4   # s: one momentum exchange per pair of cars (owner: a car flew 65 m)
+var _hit_id := 0
+var _hit_t := 0.0
 
 ## Pushes this car (impulse already divided by mass: m/s) at world point `at`.
 func shove(dv: Vector3, at: Vector3) -> void:
@@ -910,6 +913,13 @@ func _handle_hits(vel: Vector3) -> void:
 			if closing < 1.0 or hit_any:
 				continue
 			hit_any = true
+			# Owner 2026-12-29 ("a car hit another and flew 65 m"): the hit was counted again on every frame
+			# the two cars stayed in contact, and our own knock had no cap, so it added up frame by frame.
+			# One exchange per pair within HIT_COOL s; our knock is capped like the other car's.
+			if _hit_t > 0.0 and _hit_id == oc.get_instance_id():
+				continue
+			_hit_id = oc.get_instance_id()
+			_hit_t = HIT_COOL
 			# equal masses, restitution 0.3: the other car takes most of our momentum along n
 			# v8: softer (owner: crashes too violent). A glancing hit keeps most of the speed.
 			# Phase 9f: momentum shared by mass (a motorbike hitting a car bounces off, a van ploughs on)
@@ -918,6 +928,7 @@ func _handle_hits(vel: Vector3) -> void:
 			var j := closing * share * 1.15
 			oc.shove(-n * j + vel.normalized() * closing * 0.05, col.get_position())
 			knock += n * closing * (1.0 - share) * 0.4
+			knock = knock.limit_length(KNOCK_MAX)
 			# build 423: an off-centre hit also turns our own car a little (it never just stops straight)
 			var r_hit := col.get_position() - global_position
 			r_hit.y = 0.0
@@ -980,6 +991,8 @@ func _knocked(delta: float) -> bool:
 		_update_collision()
 		return false
 	rotate_y(knock_spin * delta)
+	if mode != Mode.PLAYER:
+		speed = move_toward(speed, 0.0, 6.0 * delta)   # owner 2026-12-29: a knocked car no longer drives on
 	velocity = knock + (-global_transform.basis.z * speed)
 	velocity.y = 0.0
 	var before := velocity
@@ -1111,6 +1124,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	yaw_rate = clampf(yaw_rate, -yaw_lim, yaw_lim)
 	rotate_y(-yaw_rate * delta)
 	crash_cool = maxf(crash_cool - delta, 0.0)
+	_hit_t = maxf(_hit_t - delta, 0.0)
 	rotate_y(knock_spin * delta)
 	_surface(delta)
 	velocity = -global_transform.basis.z * speed + knock

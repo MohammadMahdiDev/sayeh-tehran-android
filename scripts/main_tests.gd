@@ -311,6 +311,7 @@ func _crash_test() -> String:
 	c.add_collision_exception_with(player)
 	var hit_ms := 0.0
 	var tgt_v := 0.0
+	var own_v := 0.0
 	for i in 150:
 		var t0 := Time.get_ticks_usec()
 		var before_hit: bool = float(crashes[0]) == 0.0
@@ -321,6 +322,7 @@ func _crash_test() -> String:
 			hit_speed = c.speed
 		else:
 			tgt_v = maxf(tgt_v, tgt.knock.length())
+		own_v = maxf(own_v, c.knock.length())
 		await get_tree().physics_frame
 	c.crashed.disconnect(on_crash)
 	for t0 in others:
@@ -336,6 +338,9 @@ func _crash_test() -> String:
 	print("SMOKE CRASH hit_frame_ms=%.1f other_v=%.1f max=%.1f time_scale=%.2f" % [hit_ms, tgt_v, Car.KNOCK_MAX, Engine.time_scale])
 	if crashes[0] < 3.0:
 		return "crash test: no impact registered"
+	print("SMOKE CRASHFLING own_knock=%.1f shoved=%.1f m (owner: a car flew 65 m)" % [own_v, moved])
+	if own_v > Car.KNOCK_MAX + 0.01 or moved > 15.0:
+		return "crash test: fling (own knock %.1f m/s, shoved %.1f m)" % [own_v, moved]
 	if tgt_v > Car.KNOCK_MAX + 0.01 or Engine.time_scale != 1.0 or hit_ms > 60.0:
 		return "crash test: hit frame %.1f ms, other car %.1f m/s, time scale %.2f" % [hit_ms, tgt_v, Engine.time_scale]
 	if moved < 1.0:
