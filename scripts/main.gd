@@ -2480,6 +2480,9 @@ func _on_button(id: String) -> void:
 			if player.busy > 0.0 or not _borrow.is_empty():
 				return
 			if player.car:
+				if player.car.global_position.y > 1.0:   # roads stage 4g: no walking on a bridge deck yet
+					say("روی پل نمی‌شود پیاده شد؛ اول از پل پایین برو.", 2.5)
+					return
 				player.leave()
 			else:
 				near_car = _nearest_car()
