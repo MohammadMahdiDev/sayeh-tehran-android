@@ -812,7 +812,7 @@ func _decks(j: Dictionary) -> void:
 			var dn := Vector3(0, -DECK_SLAB, 0)
 			MeshKit.quad(st, a - s + up, b - s + up, b + s + up, a + s + up, Vector3.UP, DECK_TOP_COL)
 			MeshKit.quad(st, a - s + dn, b - s + dn, b + s + dn, a + s + dn, Vector3.DOWN, DECK_CONC)
-			for k in [-1.0, 1.0]:
+			for k: float in [-1.0, 1.0]:
 				var e := s * k
 				var e2 := s * k * ((hw + 0.3) / hw)
 				var wall := Vector3(0, DECK_WALL, 0)
