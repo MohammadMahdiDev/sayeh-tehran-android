@@ -2766,7 +2766,7 @@ func _railing_test() -> String:
 	c.remove_collision_exception_with(player)
 	var side_now := (c.global_position - mid).dot(across)
 	print("SMOKE RAILING on_qualifying=%d elsewhere=%d shapes=%d lane_hits=%d car_side=%.2f m (max %.1f m/s)" % [good, bad, shapes, crossing, side_now, max_v])
-	if bad != 0 or good < 80:
+	if bad != 0 or good < int(80.0 * (Geo.AVENUE_LEN - RAILING_START - RAILING_END_GAP) / 200.0):   # roads stage 3: scales with the mouth
 		return "railing: %d panels off the qualifying avenues (%d on)" % [bad, good]
 	if shapes < 1 or shapes > 8:
 		return "railing: %d collision shapes" % shapes
