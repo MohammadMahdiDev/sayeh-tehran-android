@@ -3,6 +3,19 @@
 ریپو: MohammadMahdiDev/sayeh-tehran-android، شاخه main. موتور Godot 4.4.1 (شاخه godot-4.8 دست نخورد).
 هد main: 89654ce (روی 5b4df0e، بیلد 438 سبز، SMOKE OK، APK حدود 83 MB).
 
+## مهارت‌هایی که باید از مخزن‌ها یاد بگیری (قبل از هر کار تازه) (قبل از هر کار تازه)
+docs/REFERENCES_FA.md را کامل بخوان و در صورت نیاز خود مخزن‌ها را ببین. فقط ایده و معماری؛ هیچ کد یا asset کپی نشود؛ هر ایده برای Godot 4.4.1 و گوشی میان‌ردهٔ مالک بازطراحی شود.
+1. OpenGame GUI (https://opengame.io/gui): طراحی رابط موبایل، HUD کم‌دروکال، دکمه‌ها و منوها.
+2. https://github.com/liam9801/rocket-sim (Godot، Mobile): نزدیک‌ترین مرجع؛ ساختار جهان‌باز موبایل، استریم و بودجهٔ فریم.
+3. https://github.com/OutBlade/neon-harbor: ساخت محیط بدون asset باینری (رویه‌ای) و سازمان صحنه.
+4. https://github.com/alexbieber/GTA-mini: GL Compatibility، رانندگی و ترافیک ساده، حلقهٔ مأموریت.
+5. https://github.com/openfw-game/openliberty: معماری سیستم‌های بازی جهان‌باز (ماشین، عابر، مأموریت).
+6. https://github.com/openfw-game/defy (Godot 4.3): کنترل کاراکتر و دوربین سوم‌شخص.
+7. https://github.com/wert-coder/sodium: ایده‌های بهینه‌سازی و ساختار پروژه.
+8. بخش «تست خودکار و افت فریم» و «پیشنهاد کارهای بعدی» در همان فایل: بنچ و اسموک بدون اسکرین‌شات.
+محتوای خشن، پلیس، گنگ یا کپی GTA از این مرجع‌ها وارد بازی نشود.
+9. برای جاده: https://github.com/TecnaGamer/BeamNG.Earth (اتصال تگ‌های لاین OSM به راه‌ها، خط‌کشی لاین به لاین، پل با level) و https://docs.overturemaps.org/guides/transportation (width_rules و level_rules). فقط ایده؛ داده OSM با ذکر ODbL.
+
 ## خواسته‌ی مالک
 شکل، جهت، عرض و ظاهر خیابان‌ها و اتوبان‌ها باید مثل تهران واقعی باشد. مقیاس همان ۱:۳ می‌ماند.
 مالک برای خط‌کشی لاین اتوبان‌ها «آره» گفته. داده‌ی نشان ممنوع است (قوانینش برداشت داده را منع کرده)؛ فقط OSM/Overture.
