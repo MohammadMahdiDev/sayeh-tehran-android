@@ -1490,9 +1490,11 @@ func _road_detail_test() -> String:
 	var below: float = Streamer.deck_y(Vector3(5000, 0, 4962.5), Vector3(0, 0, -1), 0.0)
 	var cross: float = Streamer.deck_y(Vector3(5000, 0, 4999), Vector3(1, 0, 0), 0.0)
 	var aside: float = Streamer.deck_y(Vector3(5008, 2.8, 4962.5), Vector3(0, 0, -1), 2.8)
+	var under_ok: bool = Streamer.under_deck(Vector3(5000, 0, 4940)) and not Streamer.under_deck(Vector3(5000, 0, 4998)) and not Streamer.under_deck(Vector3(5020, 0, 4940))
 	Streamer._deck_add("_test", {})
 	var drop_ok := not Streamer.deck_any.has(Vector2i(156, 154))
-	var ride_ok := foot >= 0.0 and foot < 0.2 and absf(up_y - 3.0) < 0.05 and below < 0.0 and cross < 0.0 and aside < 0.0 and drop_ok
+	var ride_ok := foot >= 0.0 and foot < 0.2 and absf(up_y - 3.0) < 0.05 and below < 0.0 and cross < 0.0 and aside < 0.0 and drop_ok and under_ok
+	print("SMOKE DECKRIDE under=%s" % under_ok)
 	print("SMOKE DECKRIDE foot=%.2f up=%.2f below=%.1f cross=%.1f aside=%.1f ok=%s" % [foot, up_y, below, cross, aside, ride_ok])
 	if not ride_ok:
 		return "deck ride"

@@ -910,6 +910,30 @@ static func _deck_cells(decks: Array) -> Dictionary:
 					cells[k] = arr
 	return cells
 
+## Roads stage 4e: true when a deck higher than 2 m passes over q (within its half width + 4 m).
+static func under_deck(q: Vector3) -> bool:
+	var k := Vector2i(floori(q.x / DECK_CELL), floori(q.z / DECK_CELL))
+	if not deck_any.has(k):
+		return false
+	for f in deck_segs:
+		var cells: Dictionary = deck_segs[f]
+		if not cells.has(k):
+			continue
+		var a: PackedFloat32Array = cells[k]
+		for i in range(0, a.size(), 7):
+			var dx := a[i + 3] - a[i]
+			var dz := a[i + 5] - a[i + 2]
+			var l2 := dx * dx + dz * dz
+			if l2 < 0.0025:
+				continue
+			var t := clampf(((q.x - a[i]) * dx + (q.z - a[i + 2]) * dz) / l2, 0.0, 1.0)
+			var ex := q.x - (a[i] + dx * t)
+			var ez := q.z - (a[i + 2] + dz * t)
+			var r := a[i + 6] + 4.0
+			if ex * ex + ez * ez < r * r and lerpf(a[i + 1], a[i + 4], t) > 2.0:
+				return true
+	return false
+
 ## The deck height under p for a car heading along fwd, or -1.0 when it is not on a deck. A car gets on
 ## only at a ramp's foot (deck under 0.8 m, heading along it) and stays on while the deck is within
 ## 1.5 m of its height, so a car on the road below never jumps up onto the bridge.
@@ -1196,6 +1220,8 @@ func _furniture_plan(j: Dictionary) -> bool:
 							continue   # Phase 10h: a dual carriageway's other half (Azadi St.): no tree on the asphalt
 						if _kit_keep(j, q):
 							continue   # 10bw: a kit bus stop or traffic light stands here
+						if under_deck(q):
+							continue   # roads stage 4e: no tree, lamp or sign poking through a bridge deck
 						var key := Vector2i(floori(q.x / FURN_CELL), floori(q.z / FURN_CELL))
 						if not cells.has(key):
 							cells[key] = [[], [], [], [], {}, [], []]
@@ -1319,7 +1345,7 @@ func _joub_plan(j: Dictionary, rgrid: Dictionary, ri: int, hw: float, a: Vector3
 			var xx: Vector3 = d if sgn < 0.0 else -d
 			var xf := Transform3D(Basis(xx, Vector3.UP, zx), o + Vector3(0, 0.01, 0))
 			var tree: Vector3 = xf * Vector3(0, 0, JOUB_TREE_Z)
-			if _kit_keep(j, tree) or _kit_keep(j, o):
+			if _kit_keep(j, tree) or _kit_keep(j, o) or under_deck(tree):   # 4e: none under a deck
 				continue
 			for q: Vector3 in seg_items:
 				if Vector2(q.x - tree.x, q.z - tree.z).length() < 1.8:
