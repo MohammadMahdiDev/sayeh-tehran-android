@@ -3,6 +3,11 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Checklist for build 423 (commits 1690d93, acf861a, 0afca35, Godot 4.4.1, not tested on a phone yet)
+- [ ] H2: physics at 30 ticks with interpolation. Stats line at Azadi: physics and «cars» ms should be about half of build 420 (16.0 / 9.0 ms); FPS higher.
+- [ ] Driving, walking and cars look smooth (no stutter, no shaking camera, no streaks when a car is placed).
+- [ ] Turning and roll-overs feel the same as 420; getting in and out of a car as before.
+
 ## Build 420 (commit 1ee1f2b, Godot 4.4.1), 2026-12-29 (owner, two screenshots at Azadi, night, res 1.00)
 - Owner: grip better (2.2x), traffic OK.
 - Park lawn: FPS 34, 29.4 ms, draw 131 (3D+shadow 120, HUD 11), tris 208k; cpu worst process+draw 12.0, physics 16.0, render 3.1 ms; script cars 9.0 ms.
