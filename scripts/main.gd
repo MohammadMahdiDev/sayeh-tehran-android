@@ -2919,8 +2919,10 @@ func _until_step(kind: String, frac: float) -> void:
 
 
 func _wait(frames: int) -> void:
+	# H2: at 30 physics ticks a few drawn frames can pass with no physics step; wait for the ticks
 	for i in frames:
 		await get_tree().process_frame
+		await get_tree().physics_frame
 
 
 func _wait_bakes() -> void:

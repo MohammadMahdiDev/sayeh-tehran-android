@@ -920,8 +920,10 @@ func _gate3_test() -> String:
 				await _wait(2)
 		else:
 			await _wait(3)
-			if missions.state == Missions.State.PICKUP:
-				await _wait(3)
+			var pg := 0   # H2: the rider boards in seconds; wait up to 3 s of ticks for it
+			while missions.state == Missions.State.PICKUP and pg < 3 * Engine.physics_ticks_per_second:
+				await get_tree().physics_frame
+				pg += 1
 			var gp: Vector3 = missions.points["rush_goal"] if d["kind"] == "rush" else missions.points[d["goal"]]
 			if d["kind"] == "rush":
 				print("MISSION rush: drop %.0f m away" % missions._flat(missions.points[d["start"]], gp))
@@ -931,6 +933,7 @@ func _gate3_test() -> String:
 			await _wait(4)
 		print("MISSION %s: %s" % [d["id"], missions.result])
 		if missions.result != "ok:" + String(d["id"]):
+			print("DBG car speed %.2f pos %s goal %s player_car %s" % [c.speed, c.global_position, missions.points.get(d.get("goal", ""), Vector3.ZERO), player.car == c])
 			return "mission %s not won (%s, state %d)" % [d["id"], missions.result, missions.state]
 	missions.force_enabled.clear()
 	var cd := await _smoke_clean_driving(c)
@@ -1688,8 +1691,10 @@ func _smoke() -> void:
 		push_error("SMOKE FAIL: getting in took %d frames (about 0.7 s wanted)" % steps)
 		get_tree().quit(1)
 		return
-	if player.car == null or steps < 24 or max_step > 0.3 or through > 0:
-		push_error("SMOKE FAIL: car")
+	# H2: the frame limits were set at 60 ticks; per tick a step is twice as long at 30 (drawn interpolated)
+	var tk := Engine.physics_ticks_per_second / 60.0
+	if player.car == null or steps < int(24 * tk) or max_step > 0.3 / tk or through > 0:
+		push_error("SMOKE FAIL: car (frames %d, step %.2f m, through %d)" % [steps, max_step, through])
 		get_tree().quit(1)
 		return
 	_on_button("horn")
@@ -1737,7 +1742,7 @@ func _smoke() -> void:
 		through_out += player.through_body(cars[0])
 		steps_out += 1
 	print("EXIT: %d frames to get out, on foot at %.1f m from the car, joints through the shell %d" % [steps_out, player.global_position.distance_to(cars[0].global_position), through_out])
-	if player.car != null or steps_out < 30 or not player.body.visible or through_out > 0:
+	if player.car != null or steps_out < int(30 * Engine.physics_ticks_per_second / 60.0) or not player.body.visible or through_out > 0:
 		push_error("SMOKE FAIL: getting out")
 		get_tree().quit(1)
 		return
