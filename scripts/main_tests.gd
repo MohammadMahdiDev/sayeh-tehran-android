@@ -773,6 +773,24 @@ func _gate3_test() -> String:
 	print("SMOKE TRAFFICLANEPLAN right_turn_right_lane_left_turn_left_lane=%s" % lp_ok)
 	if not lp_ok:
 		return "traffic: lane before a turn is not on the turn's side"
+	# Owner 2026-12-29: one-way streets are one-way for the route graph (street cars and the GPS)
+	var ow_n: int = ui.map.oneway.size()
+	var ow_wrong := 0
+	var ow_steps := 0
+	var ow_rng := RandomNumberGenerator.new()
+	ow_rng.seed = 7
+	var ow_ids := ui.map.astar.get_point_ids()
+	for k in 60:
+		var ia: int = ow_ids[ow_rng.randi() % ow_ids.size()]
+		var ib: int = ow_ids[ow_rng.randi() % ow_ids.size()]
+		var ip := ui.map.astar.get_id_path(ia, ib)
+		for q in range(1, ip.size()):
+			ow_steps += 1
+			if ui.map.oneway.has(int(ip[q]) * 65536 + int(ip[q - 1])):
+				ow_wrong += 1
+	print("SMOKE TRAFFICONEWAY edges=%d route_steps=%d against_oneway=%d" % [ow_n, ow_steps, ow_wrong])
+	if ow_n < 1000 or ow_wrong > 0 or ow_steps < 200:
+		return "traffic: one-way streets"
 	print("SMOKE TRAFFICLANES lane2=%d curve_ends=%s curve_shape=%s turn_cap near=%.1f far=%.1f" % [l2n, ends_ok, arc_ok, slow_near, slow_far])
 	if l2n < 500 or not (ends_ok and arc_ok and slow_ok):
 		return "traffic lanes / corner curves"

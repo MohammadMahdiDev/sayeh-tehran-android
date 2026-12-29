@@ -22,6 +22,7 @@ const C_WAY := Color(0.35, 0.80, 1.0)
 
 var tex: Texture2D
 var astar := AStar3D.new()
+var oneway := {}   # a * 65536 + b -> true: graph edge a-b may only be driven a->b (assets/map/oneway.json)
 var font: Font
 
 # set by Main every frame
@@ -176,10 +177,19 @@ func _build_graph() -> void:
 	astar.reserve_space(pts.size())
 	for i in pts.size():
 		astar.add_point(i, Vector3(pts[i][0], 0, pts[i][1]))
+	# Owner 2026-12-29 (one-way streets driven both ways): the real one-way streets (tools/oneway.py)
+	if FileAccess.file_exists("res://assets/map/oneway.json"):
+		var od: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/oneway.json", FileAccess.READ).get_as_text())
+		for e in od["ow"]:
+			oneway[int(e[0]) * 65536 + int(e[1])] = true
 	for e in g["edges"]:
 		var a := int(e[0])
 		var b := int(e[1])
 		var ow := ring_oneway(pts[a], pts[b])
+		if ow == 0 and oneway.has(a * 65536 + b):
+			ow = 1
+		elif ow == 0 and oneway.has(b * 65536 + a):
+			ow = -1
 		if ow == 0:
 			astar.connect_points(a, b)
 		elif ow > 0:
