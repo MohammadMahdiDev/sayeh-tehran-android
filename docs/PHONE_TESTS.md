@@ -3,6 +3,12 @@
 What the owner saw when testing each build on his phone. Only the owner tests on the phone; nothing
 here was tested by anyone else. Newest first.
 
+## Build 428 (commit c2d923e), 2026-12-29 (owner, two screenshots on foot at the tower, res 0.60, day; no driving screenshot, no words)
+- Path in front of the tower: FPS 48, 20.8 ms, max 28, draw 95 (3D+shadow 85, HUD 10), tris 201k; cpu worst 13.2, physics 15.4 (obj 64, pairs 1, ticks/s 30), render 5.2 ms; script cars 5.8 ms.
+- Lawn beside the tower: FPS 44, 22.7 ms, max 29, draw 137 (3D+shadow 127, HUD 10), tris 251k; cpu worst 20.4, physics 18.0 (obj 70, pairs 1, ticks/s 30), render 2.7 ms; script cars 5.7 ms.
+- RAM 310-311 MB, VRAM 604 MB (tex 462). Tutorial arrow not visible in either shot.
+- Reading: 64-70 active bodies with one collision pair is a cheap physics step, so the 15-18 ms is mostly the scripts that run per physics tick (cars 5.7 ms per frame is about 8 ms per tick at 44 FPS / 30 ticks) plus something in the step that is not body count (static shapes near the tower, ray queries, the player's move_and_slide). Next: split physics into script and engine step on the stats line and in BENCH, then cut the cars' per-tick cost near the player.
+
 ## Checklist for build 428 (arrow, crashes, streaming, physics stats; not tested on a phone yet)
 - [ ] Screenshot of the stats line on foot at the tower and driving: the cpu line now shows physics (obj, pairs, ticks/s).
 - [ ] Fewer hitches when new streets load (stream_cross in-frame step 5.6 -> 2.0 ms on CI).
