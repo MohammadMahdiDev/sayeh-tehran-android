@@ -991,8 +991,6 @@ func _knocked(delta: float) -> bool:
 		_update_collision()
 		return false
 	rotate_y(knock_spin * delta)
-	if mode != Mode.PLAYER:
-		speed = move_toward(speed, 0.0, 6.0 * delta)   # owner 2026-12-29: a knocked car no longer drives on
 	velocity = knock + (-global_transform.basis.z * speed)
 	velocity.y = 0.0
 	var before := velocity

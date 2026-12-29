@@ -824,6 +824,7 @@ func _gate3_test() -> String:
 	var ta := _traffic_audit()
 	if ta != "":
 		return ta
+	await _road_block_audit()   # owner 2026-12-29 (trees and walls in the middle of the street): report only
 	if absf(lat - Car.LANE_OFF - ui.map.lane_shift(la, lb)) > 0.3:
 		return "lanes: car not on the right-hand carriageway"
 	if placed < 4:
@@ -901,10 +902,13 @@ func _gate3_test() -> String:
 			if lc == null:
 				return "follow %s: no lead car" % d["id"]
 			var l0 := lc.global_position
-			for k in 240:
+			# one-way streets (2026-12-29): a route may now start at a red light; give it up to 30 s to get going
+			for k in 900:
 				c.global_transform = Transform3D(lc.global_transform.basis, lc.global_position + lc.global_transform.basis.z * 9.0)
 				c.speed = 0.0
 				await get_tree().physics_frame
+				if k >= 240 and lc.global_position.distance_to(l0) >= 15.0:
+					break
 			var lmoved := lc.global_position.distance_to(l0)
 			c.global_transform = Transform3D(Basis.IDENTITY, lc.global_position + Vector3(0, 0, 90.0))
 			c.speed = 0.0
@@ -3551,3 +3555,73 @@ func _traffic_audit() -> String:
 	if overlaps >= 20 or stuck > 0 or worst_yaw >= 0.3:
 		return "traffic audit: overlaps=%d stuck10s=%d worst_yaw_step=%.2f" % [overlaps, stuck, worst_yaw]
 	return ""
+
+
+## Owner 2026-12-29: "a tree or a wall in the middle of the street, all of a sudden". Report only (for now):
+## around the start and five mission points, every graph edge within 120 m is swept in each lane a car
+## drives (the allowed directions, LANE_OFF plus the carriageway shift) with rays 0.9 m up, 4 m long; any
+## body that is not a car or a person counts, by the name of its node and parent.
+func _road_block_audit() -> void:
+	var g: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/graph.json", FileAccess.READ).get_as_text())
+	var P: Array = g["points"]
+	var stations: Array[Vector3] = [START_POS]
+	for k in missions.points.keys():
+		if stations.size() >= 6:
+			break
+		stations.append(missions.points[k] as Vector3)
+	var samples := 0
+	var blocked := 0
+	var kinds := {}
+	var ex := PackedStringArray()
+	for st in stations:
+		streamer.stream_now(st)
+		await _wait(3)
+		var space := get_world_3d().direct_space_state
+		for e in g["edges"]:
+			var ia := int(e[0])
+			var ib := int(e[1])
+			var pa := Vector3(float(P[ia][0]), 0.0, float(P[ia][1]))
+			var pb := Vector3(float(P[ib][0]), 0.0, float(P[ib][1]))
+			if (pa + pb).distance_to(st * 2.0) > 240.0:
+				continue
+			for dir in 2:
+				var a := pa if dir == 0 else pb
+				var b := pb if dir == 0 else pa
+				var fa := ia if dir == 0 else ib
+				var fb := ib if dir == 0 else ia
+				if ui.map.oneway.has(fb * 65536 + fa):
+					continue   # not driven this way
+				var L := a.distance_to(b)
+				if L < 8.0:
+					continue
+				var d := (b - a) / L
+				var off := Car.LANE_OFF + ui.map.lane_shift(fa, fb)
+				var side := Vector3(-d.z, 0.0, d.x) * off
+				var s := 3.0
+				while s < L - 3.0:
+					var p0 := a + d * s + side + Vector3(0, 0.9, 0)
+					var p1 := a + d * minf(s + 4.0, L - 3.0) + side + Vector3(0, 0.9, 0)
+					s += 4.0
+					samples += 1
+					var q := PhysicsRayQueryParameters3D.create(p0, p1)
+					var hit := space.intersect_ray(q)
+					if hit.is_empty():
+						continue
+					var col: Object = hit["collider"]
+					if col is Car or col is CharacterBody3D:
+						continue
+					blocked += 1
+					var nd := col as Node
+					var key := "%s/%s" % [nd.get_parent().name if nd and nd.get_parent() else "?", nd.name if nd else "?"]
+					kinds[key] = int(kinds.get(key, 0)) + 1
+					if ex.size() < 8:
+						ex.append("%s@(%.0f,%.0f)" % [key, p0.x, p0.z])
+	var top := PackedStringArray()
+	var arr: Array = []
+	for k in kinds:
+		arr.append([int(kinds[k]), String(k)])
+	arr.sort_custom(func(x, y): return x[0] > y[0])
+	for i in mini(8, arr.size()):
+		top.append("%s %d" % [arr[i][1], arr[i][0]])
+	print("SMOKE ROADBLOCK samples=%d blocked=%d top=[%s] examples=[%s]" % [samples, blocked, ", ".join(top), ", ".join(ex)])
+	streamer.stream_now(player.global_position)
