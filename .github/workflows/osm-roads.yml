@@ -15,8 +15,12 @@ jobs:
         run: python3 tools/osm/fetch_roads.py tehran-roads-full.json
       - name: Tag stats
         run: python3 tools/osm/fetch_roads.py --stats tehran-roads-full.json
+      - name: Convert to game coordinates (1:3, 3 m real tolerance)
+        run: python3 tools/osm/convert_roads.py tehran-roads-full.json tehran-roads-game.json
       - uses: actions/upload-artifact@v4
         with:
           name: tehran-roads-full
-          path: tehran-roads-full.json
+          path: |
+            tehran-roads-full.json
+            tehran-roads-game.json
           retention-days: 30
