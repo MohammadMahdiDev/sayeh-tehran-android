@@ -778,6 +778,28 @@ func _gate3_test() -> String:
 	print("SMOKE TRAFFICLANEPLAN right_turn_right_lane_left_turn_left_lane=%s" % lp_ok)
 	if not lp_ok:
 		return "traffic: lane before a turn is not on the turn's side"
+	# Owner 2026-12-29: no driver's head (or cap) through the roof
+	var hf_after := -9.0
+	var hf_models := {}
+	for look: Dictionary in DRIVER_LOOKS:
+		var hb := Person.new()
+		add_child(hb)
+		hb.build(look)
+		var hd := {"body": hb, "hip": _hip_of(hb), "car": null, "busy": false}
+		var seen := {}
+		for hc: Car in cars:
+			if seen.has(hc.model) or seen.size() >= 8:
+				continue
+			seen[hc.model] = true
+			hf_models[hc.model] = true
+			_seat_driver(hd, hc)   # seats and fits the head under the roof
+			hf_after = maxf(hf_after, _driver_head_fit(hd, hc))   # what is still over after the fit
+		if hb.get_parent():
+			hb.get_parent().remove_child(hb)
+		hb.queue_free()
+	print("SMOKE DRIVERHEAD models=%d head_over_roof_after_fit=%.2f m" % [hf_models.size(), hf_after])
+	if hf_after > 0.01:
+		return "drivers: head through the roof (%.2f m)" % hf_after
 	# Owner 2026-12-29: one-way streets are one-way for the route graph (street cars and the GPS)
 	var ow_n: int = ui.map.oneway.size()
 	var ow_wrong := 0

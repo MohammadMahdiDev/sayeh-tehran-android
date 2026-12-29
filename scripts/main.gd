@@ -2050,8 +2050,27 @@ func _seat_driver(d: Dictionary, c: Car) -> void:
 		b.sit_w = 1.0
 		b.reach_w = 1.0   # B5: hands forward to the wheel, not hanging by the seat
 		b.animate(0.0, 0.0)   # the seated pose, set once (the skeleton keeps it)
+		_driver_head_fit(d, c)
 	b.visible = true
 	d["car"] = c
+
+## Owner 2026-12-29 ("the heads of the ones with caps stick out of the car"): the seat height comes from
+## the body box, so a tall driver, and a cap on top, could stand above the roof. The top of the head (the
+## Head bone plus HEAD_TOP, plus the cap) is kept HEAD_ROOM under the roof; the body sinks into the seat
+## (at most 0.35 m). Returns how far over the roof the head was (smoke).
+const HEAD_TOP := 0.22
+const CAP_TOP := 0.09
+const HEAD_ROOM := 0.06
+func _driver_head_fit(d: Dictionary, c: Car) -> float:
+	var b: Person = d["body"]
+	if not b.ok:
+		return 0.0
+	var box: AABB = c.visual.get_meta("box") if c.visual.has_meta("box") else AABB(Vector3(-c.half_w, 0, -c.half_l), Vector3(c.half_w * 2, 1.4, c.half_l * 2))
+	var top := c.to_local(b.bone_world("Head")).y + HEAD_TOP + (CAP_TOP if b.cap != null else 0.0)
+	var over := top - (box.end.y - HEAD_ROOM)
+	if over > 0.0:
+		b.position.y -= minf(over, 0.35)
+	return over
 
 func _free_driver(d: Dictionary) -> void:
 	var b: Person = d["body"]
