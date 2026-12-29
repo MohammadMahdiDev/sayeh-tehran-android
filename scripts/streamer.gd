@@ -240,7 +240,9 @@ func _process_timed(delta: float) -> void:
 	var budget := int(BUDGET_MS * 1000.0)
 	# a step is started only when the usual step still fits in what is left of the budget
 	var first := true
-	while first or Time.get_ticks_usec() - t0 + int(_step_avg_us) < budget:
+	# H2 follow-up: the estimate is per stage and rises at once to a slow step (falls back slowly), so a
+	# 2 ms roads step is not started with 2 ms of the frame already spent (max_build_per_frame was 4 ms)
+	while first or Time.get_ticks_usec() - t0 + int(_next_step_us()) < budget:
 		first = false
 		if not extra_steps.is_empty():
 			var es0 := Time.get_ticks_usec()
@@ -265,6 +267,8 @@ func _process_timed(delta: float) -> void:
 		var moved := _step(false)
 		var ms := (Time.get_ticks_usec() - s0) / 1000.0
 		_step_avg_us = lerpf(_step_avg_us, ms * 1000.0, 0.1)
+		var est: float = _stage_us.get(stage, 0.0)
+		_stage_us[stage] = ms * 1000.0 if ms * 1000.0 > est else lerpf(est, ms * 1000.0, 0.1)
 		if ms > frame_step_ms:
 			frame_step_ms = ms
 			frame_step_stage = stage
@@ -274,6 +278,13 @@ func _process_timed(delta: float) -> void:
 	if used > max_frame_build_ms:
 		max_frame_build_ms = used
 	_bake_step()
+
+var _stage_us := {}   # stage -> estimated microseconds of its next step
+
+func _next_step_us() -> float:
+	if _job.is_empty():
+		return _step_avg_us
+	return maxf(float(_stage_us.get(int(_job["stage"]), _step_avg_us)), _step_avg_us)
 
 func _update_sets() -> void:
 	var la := ahead()
