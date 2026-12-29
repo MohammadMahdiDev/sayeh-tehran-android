@@ -1692,6 +1692,7 @@ func _process_timed(delta: float) -> void:
 			_tree_shadow_t = 0.25
 			ShadowPolicy.flush()
 			ShadowPolicy.update_trees(cam.global_position, _sun_ref == null or _sun_ref.shadow_enabled)
+			ShadowPolicy.update_people(cam.global_position, _sun_ref == null or _sun_ref.shadow_enabled)   # 2j: people within 25 m
 		if alborz_ring:   # Phase 10h: the horizon ring stays centred on the camera
 			alborz_ring.position = Vector3(Car.focus.x, 0.0, Car.focus.z)
 		Npc.focus = Car.focus

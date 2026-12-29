@@ -161,6 +161,26 @@ static func update_trees(cam: Vector3, shadows_on := true) -> int:
 			on += 1
 	return on
 
+## 2j: called with update_trees: a person casts only while within Person.SHADOW_M of the camera.
+## Returns how many people cast now.
+static func update_people(cam: Vector3, shadows_on := true) -> int:
+	var on := 0
+	var lim := Person.SHADOW_M * Person.SHADOW_M
+	var i := Person.all.size() - 1
+	while i >= 0:
+		var o: Variant = Person.all[i]
+		if not is_instance_valid(o):
+			Person.all.remove_at(i)
+			i -= 1
+			continue
+		var pp := o as Person
+		var near := shadows_on and pp.is_inside_tree() and pp.global_position.distance_squared_to(cam) <= lim
+		pp.set_shadow(near)
+		if near:
+			on += 1
+		i -= 1
+	return on
+
 static func tree_cells() -> int:
 	return _trees.size()
 

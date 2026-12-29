@@ -10,6 +10,11 @@ extends Node3D
 
 ## H1: people are drawn to 110 m (was 140 m; a few pixels at the phone's render scale)
 const VIEW_M := 110.0
+## 2j: a person puts itself in the sun's shadow pass only within SHADOW_M of the camera (like the cars'
+## BodyShadow at 35 m); checked 4 times a second by ShadowPolicy.update_people. Every person is one merged
+## mesh already, so distance is what is left to cut.
+const SHADOW_M := 25.0
+static var all: Array = []   # every built person (freed ones are dropped by ShadowPolicy.update_people)
 const MODELS := ["npc_business", "npc_elder", "npc_teen", "npc_worker", "npc_w_office", "npc_w_coat"]
 ## Phase 9h: women passers-by (Grab3D CC0, shrunk in sayeh-asset-tools) always wear a headscarf,
 ## some pulled forward over the hair, some looser with the front hair showing (owner's brief).
@@ -35,6 +40,8 @@ var _hand_bone := -1
 var _skip := 0
 var lod_far := false
 var ok := false
+var shadow_meshes: Array[GeometryInstance3D] = []   # 2j: the meshes that cast when near
+var shadow_on := true
 
 static func _scene(name: String) -> PackedScene:
 	if not _scenes.has(name):
@@ -108,7 +115,21 @@ func build(look: Dictionary) -> void:
 	if model_name.begins_with("arash"):
 		_add_backpack()   # 10bn: the owner's Arash design (docs/design/arash)
 		_add_watch()   # 10bs: the same design's wrist watch
+	for g in find_children("*", "GeometryInstance3D", true, false):
+		if (g as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			shadow_meshes.append(g as GeometryInstance3D)
+	all.append(self)
 	ok = true
+
+## 2j: turn this person's shadow on or off (only when it changes).
+func set_shadow(on: bool) -> void:
+	if on == shadow_on:
+		return
+	shadow_on = on
+	var want := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for g in shadow_meshes:
+		if is_instance_valid(g):
+			g.cast_shadow = want
 
 static func _variant_mat(mname: String, variant: String, base: Material) -> Material:
 	var key := mname + ":" + variant

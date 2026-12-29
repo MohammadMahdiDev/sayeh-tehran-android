@@ -3341,6 +3341,30 @@ func _shadow_policy_test() -> String:
 		return "H1 shadow casters"
 	if not car_caster_ok:
 		return "H1 car shadow mesh range"
+	# 2j: people cast only within Person.SHADOW_M of the camera
+	var ppl_far := ShadowPolicy.update_people(Vector3(5000, 0, 5000))
+	var cpos: Vector3 = cam.global_position if cam else START_POS
+	var ppl_near := ShadowPolicy.update_people(cpos)
+	var far_casting := 0
+	var near_dark := 0
+	var ppl := 0
+	for o in Person.all:
+		if not is_instance_valid(o) or not (o as Person).is_inside_tree():
+			continue
+		var pp := o as Person
+		ppl += 1
+		var d := pp.global_position.distance_to(cpos)
+		var lit := false
+		for g in pp.shadow_meshes:
+			if is_instance_valid(g) and ShadowPolicy.casts(g):
+				lit = true
+		if d > Person.SHADOW_M + 0.01 and lit:
+			far_casting += 1
+		if d <= Person.SHADOW_M - 0.01 and not pp.shadow_meshes.is_empty() and not lit:
+			near_dark += 1
+	print("SMOKE PEOPLESHADOW people=%d near_on=%d far_on=%d far_casting=%d near_dark=%d shadow_m=%.0f" % [ppl, ppl_near, ppl_far, far_casting, near_dark, Person.SHADOW_M])
+	if ppl == 0 or ppl_far != 0 or far_casting > 0 or near_dark > 0:
+		return "2j people shadow range"
 	return ""
 
 
