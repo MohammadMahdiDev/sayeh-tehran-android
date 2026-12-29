@@ -168,3 +168,4 @@ SHOWCASE=false و لاگ خاموش | keystore مخفی | versionCode | آیکو
 ### پس از H2 (2026-12-29)
 - 424 cc410cc: تصادف با اصطکاک جدا برای جهت جانبی/طولی و کاهش نمایی (_knock_decay)، چرخش خودی در ضربهٔ نامتقارن؛ فلش آموزش کم‌مزاحمت. تست CRASH: نمونه‌برداری انحراف از لاین به بیشینهٔ ۲ ثانیهٔ اول تغییر کرد (با ۳۰ تیک، تیک ۳۰ یعنی ۱ ثانیه بود). روی گوشی تست نشده.
 - 426 164b31b [bench]: ROAD_PIECE_M ۸ متر؛ in_frame_slowest_step roads 2.03 ms (قبلاً 5.60). max_build_per_frame هنوز 4.01 ms.
+- 427 8efaf53 [bench]: تخمین زمان قدم برای هر مرحلهٔ استریمر جدا؛ max_build_per_frame 2.90 ms (قبلاً 4.01)، stream_cross worst stream 2.3 ms (قبلاً 4.0)، tiles_built 34 (قبلاً 35).
