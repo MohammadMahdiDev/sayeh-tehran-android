@@ -4,7 +4,8 @@ What the owner saw when testing each build on his phone. Only the owner tests on
 here was tested by anyone else. Newest first.
 
 ## Godot 4.7.2 trial (run 412, branch try-godot-4.x), 2026-12-29
-- Owner: did not run on the phone (ALI-NX1 / Adreno 710). Next to try: 4.6.3 (413), 4.5.2 (410), 4.4.1 (409).
+- Owner: did not run on the phone (ALI-NX1 / Adreno 710).
+- 4.6.3 (run 413): did not run either. Next: 4.5.2 (410), then 4.4.1 (409).
 
 ## Checklist for build 414 (commit b394fc1, not tested on a phone yet)
 - [ ] Pause menu → garage: an owned car's engine row shows its name, three gold segments, the pull and the price; the button works and the row updates.
