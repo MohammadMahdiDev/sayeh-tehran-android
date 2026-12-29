@@ -67,6 +67,20 @@ def scc(n, adj):
 
 
 FULL = "tools/data/tehran-roads-full.json"
+_CLEAR = None
+
+
+def in_square(x, z):
+    """Roads stage 3: only the hand-built square (inside build_map's clear ellipse, assets/map/index.json
+    "clear") is left alone. The old fixed SQUARE_R circle left every real one-way road between the smaller
+    ellipse and 400 m two-way, so street cars met head-on at the new avenue mouths."""
+    global _CLEAR
+    if _CLEAR is None:
+        try:
+            _CLEAR = json.load(open("assets/map/index.json", encoding="utf-8"))["clear"]
+        except (OSError, KeyError, ValueError):
+            _CLEAR = [SQUARE_R, SQUARE_R]
+    return (x / _CLEAR[0]) ** 2 + (z / _CLEAR[1]) ** 2 < 1.0
 
 
 def load_ways():
@@ -106,7 +120,8 @@ def main():
     for ei, (a, b) in enumerate(E):
         ax, az = P[a]; bx, bz = P[b]
         L = math.hypot(bx - ax, bz - az)
-        if L < 1.0 or math.hypot((ax + bx) / 2, (az + bz) / 2) < SQUARE_R:
+        mx, mz = (ax + bx) / 2, (az + bz) / 2
+        if L < 1.0 or in_square(mx, mz):
             continue
         ux, uz = (bx - ax) / L, (bz - az) / L
         votes = []

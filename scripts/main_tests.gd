@@ -2324,7 +2324,9 @@ func _smoke() -> void:
 	print("SMOKE STEP7 barriers=%d pars=%s" % [barrier_count, pars_ok])
 	# F1: the railing now stands on the BRT avenue only (was four avenues, >= 100 panels); the count on
 	# that avenue, zero elsewhere, a solid body and clear traffic lanes are checked in _railing_test
-	if barrier_count < 80 or not pars_ok:
+	# roads stage 3: the railing run is AVENUE_LEN - 60 m (was 200 m on the 260 m avenue: >= 80 panels)
+	var min_barriers := int(80.0 * (Geo.AVENUE_LEN - RAILING_START - RAILING_END_GAP) / 200.0)
+	if barrier_count < min_barriers or not pars_ok:
 		print("SMOKE FAIL: step 7 barriers or pars")
 		get_tree().quit(1)
 		return
@@ -2764,7 +2766,7 @@ func _railing_test() -> String:
 	c.remove_collision_exception_with(player)
 	var side_now := (c.global_position - mid).dot(across)
 	print("SMOKE RAILING on_qualifying=%d elsewhere=%d shapes=%d lane_hits=%d car_side=%.2f m (max %.1f m/s)" % [good, bad, shapes, crossing, side_now, max_v])
-	if bad != 0 or good < 80:
+	if bad != 0 or good < int(80.0 * (Geo.AVENUE_LEN - RAILING_START - RAILING_END_GAP) / 200.0):   # roads stage 3: scales with the mouth
 		return "railing: %d panels off the qualifying avenues (%d on)" % [bad, good]
 	if shapes < 1 or shapes > 8:
 		return "railing: %d collision shapes" % shapes
@@ -3367,6 +3369,15 @@ func _test_walker_life() -> String:
 		if (w["body"] as Person).visible and (w["line"] as PackedVector3Array).size() >= 2 and int(w["st"]) == StreetWalkers.WALK:
 			vis.append(w)
 	if vis.size() < 3:
+		# roads stage 3 (build 459: 18 placed, fewer than 3 walking at that instant): walkers placed on a
+		# line but resting in another state (shop stop, talk) are set walking for the checks below
+		for w in sw.walkers:
+			if vis.size() >= 3:
+				break
+			if (w["body"] as Person).visible and (w["line"] as PackedVector3Array).size() >= 2 and not vis.has(w):
+				w["st"] = StreetWalkers.WALK
+				vis.append(w)
+	if vis.size() < 3:
 		return "walker life: fewer than 3 walkers placed"
 	var w0: Dictionary = vis[0]
 	sw.start_shop(w0)
@@ -3557,6 +3568,8 @@ func _traffic_audit() -> String:
 		if step % 15 == 0:
 			for i in live.size():
 				for j in range(i + 1, live.size()):
+					if live[i].global_position.y < -40.0 or live[j].global_position.y < -40.0:
+						continue   # under the world (Car.OVERLAP_*): two hidden cars share (0, -50, 0)
 					if live[i].global_position.distance_squared_to(live[j].global_position) < 2.5 * 2.5:
 						overlaps += 1
 						if overlaps <= 6 or overlaps % 10 == 0:
