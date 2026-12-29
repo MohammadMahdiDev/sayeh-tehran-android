@@ -3436,10 +3436,11 @@ func _traffic_view_test() -> String:
 	Car.focus = f0
 	Car.focus_fwd = w0
 	var ticks := Engine.physics_ticks_per_second
-	print("SMOKE TRAFFICVIEW ahead=%d behind=%d side=%d near_behind=%d close_behind=%d mid_ahead=%d far=%d no_heading=%d physics_ticks=%d (30 needs 3D interpolation: Godot 4.4+)" % [
+	print("SMOKE TRAFFICVIEW ahead=%d behind=%d side=%d near_behind=%d close_behind=%d mid_ahead=%d far=%d no_heading=%d physics_ticks=%d (H2: 30 with 3D interpolation)" % [
 		ahead, behind, side, near_behind, close_behind, mid_ahead, far, unknown, ticks])
-	if not (ahead == 2 and behind == Car.BEHIND_EVERY and side == Car.BEHIND_EVERY and near_behind == 2 and close_behind == 1 and mid_ahead == 6 \
-			and far == Car.FAR_EVERY and unknown == 2 and ticks == 60):
+	if not (ahead == Car.scaled(2) and behind == Car.scaled(Car.BEHIND_EVERY) and side == Car.scaled(Car.BEHIND_EVERY) and near_behind == Car.scaled(2) \
+			and close_behind == 1 and mid_ahead == Car.scaled(6) and far == Car.scaled(Car.FAR_EVERY) and unknown == Car.scaled(2) \
+			and ticks == 30 and bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false))):
 		return "H2 traffic view tiers"
 	return ""
 

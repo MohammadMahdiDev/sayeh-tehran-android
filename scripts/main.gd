@@ -98,6 +98,10 @@ func _notification(what: int) -> void:
 			get_tree().quit()
 
 func _ready() -> void:
+	# H2 (Godot 4.4.1): physics runs at 30 ticks with 3D physics interpolation. Only the player and the
+	# cars (moved in _physics_process) are interpolated; everything moved in _process (people, title
+	# camera, wheel, lights, markers) keeps its own per-frame motion.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	# Touch the Progress class once on the main thread before any threaded loading starts
 	# (bisect: first touching it from the HUD during loading crashed on an Adreno phone).
 	Progress.reset()
@@ -1316,6 +1320,7 @@ func _update_street_traffic(delta: float) -> void:
 			var id := _street_point_near(pp, 110.0, 260.0, true, view_dir)
 			if id >= 0 and _spot_free(id) and _give_route(c, id):
 				c.global_position = c.path[0]
+				c.reset_physics_interpolation()   # H2: a recycled car jumps; no streak across the map
 				c._side = -1.0   # Phase 10z: placed straight into its lane
 				c.speed = c.cruise
 				c.rejoin = 1.0

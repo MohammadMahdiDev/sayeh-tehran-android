@@ -210,11 +210,15 @@ static func tier_every(pos: Vector3) -> int:
 	var d2 := pos.distance_squared_to(focus)
 	if d2 < NEAR_M * NEAR_M:
 		# Review stage 2b: a car 25..60 m away outside the camera's view steps every 2nd frame
-		return 2 if d2 > NEAR_VIEW_M * NEAR_VIEW_M and out_of_view(pos) else 1
+		return scaled(2) if d2 > NEAR_VIEW_M * NEAR_VIEW_M and out_of_view(pos) else 1
 	var every := 2 if d2 < MID_M * MID_M else (6 if d2 < OUTER_M * OUTER_M else FAR_EVERY)
 	if every < BEHIND_EVERY and out_of_view(pos):
-		return BEHIND_EVERY
-	return every
+		every = BEHIND_EVERY
+	return scaled(every)
+
+## H2: the tiers were tuned at 60 physics ticks; at 30 a car keeps the same steps per second.
+static func scaled(every: int) -> int:
+	return maxi(1, every * Engine.physics_ticks_per_second / 60)
 static var _stagger := 0   # spreads the far ticks of all cars over the 30 frames
 var _acc := 0.0
 var _near := true
@@ -489,6 +493,7 @@ func reset_to_road() -> void:
 	visual.position.y = 0.0
 
 func setup(p_model: String, paint: Color, p_taxi := false) -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON   # H2: moved in _physics_process
 	_tick = _stagger
 	_stagger = (_stagger + 7) % FAR_EVERY
 	taxi = p_taxi

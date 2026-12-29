@@ -10,6 +10,11 @@ config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"
 config/quit_on_go_back=false
 
+[physics]
+
+common/physics_ticks_per_second=30
+common/physics_interpolation=true
+
 [autoload]
 
 Progress="*res://scripts/progress.gd"

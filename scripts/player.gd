@@ -30,6 +30,7 @@ func jump() -> void:
 		_jump_req = true
 
 func setup(p_ui: TouchUI) -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON   # H2: moved in _physics_process
 	ui = p_ui
 	body = Person.new()
 	add_child(body)
