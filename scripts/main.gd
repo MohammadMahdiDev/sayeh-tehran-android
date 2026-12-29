@@ -232,6 +232,7 @@ func _ready() -> void:
 	ui.resolution_changed.connect(apply_resolution)   # H4
 	res_choice = ui.res_choice
 	ui.garage_rows = garage_rows   # C2
+	Progress.save_failed.connect(func(): say("ذخیره نشد؛ فضای خالی گوشی را بررسی کن.", 4.0))   # review 2026-12-29
 	if ui.gfx_quality != 0:
 		apply_quality(ui.gfx_quality)
 	elif OS.has_feature("mobile"):

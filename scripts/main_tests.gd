@@ -2039,6 +2039,15 @@ func _smoke() -> void:
 	if ui.garage_box:
 		ui.refresh_garage()
 	print("SMOKE GARAGEUI upgrade_row_gold=%d full_disabled=%s" % [seg_gold, full_off])
+	# review 2026-12-29: a failed save is reported (signal) and the pause menu has the stats copy button
+	var fails0 := Progress.save_fails
+	var bad_ok := not Progress.save("user://no_such_dir_xyz/s.json") and Progress.save_fails == fails0 + 1
+	var cp_ok := (not OS.is_debug_build()) or (ui.pause_box != null and ui.pause_box.find_child("Pause_copy_stats", true, false) != null)
+	print("SMOKE SAVEWARN failed_reported=%s copy_button=%s stats_len=%d" % [bad_ok, cp_ok, ui.stats_text().length()])
+	if not (bad_ok and cp_ok):
+		print("SMOKE FAIL: save warning or stats copy")
+		get_tree().quit(1)
+		return
 	print("SMOKE PROGRESS4 daily=%s upgrades=%s costs=%s garage_upgrade_rows=%d" % [daily_ok, up_ok, costs, rows_up])
 	if ui.garage_box and not (seg_gold == Progress.UPG_MAX and full_off):
 		print("SMOKE FAIL: garage upgrade row")

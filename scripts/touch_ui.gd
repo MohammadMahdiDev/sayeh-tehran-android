@@ -1186,9 +1186,27 @@ func _build_pause() -> void:
 		var what: String = it[0]
 		b.pressed.connect(func(): _pause_open(what))
 		box.add_child(b)
+	# review 2026-12-29 (debug builds, for the owner's phone tests): copy the stats line to the clipboard
+	if OS.is_debug_build():
+		var cp := Button.new()
+		cp.name = "Pause_copy_stats"
+		cp.text = "کپی آمار"
+		cp.add_theme_font_override("font", font_r)
+		cp.add_theme_font_size_override("font_size", 22)
+		cp.custom_minimum_size = Vector2(0, 50)
+		cp.pressed.connect(func():
+			DisplayServer.clipboard_set(stats_text())
+			cp.text = "آمار کپی شد")
+		box.add_child(cp)
 	back_hint.get_parent().remove_child(back_hint)
 	bg.add_child(back_hint)
 	root.add_child(bg)
+
+## The stats line as text (empty stats: say how to turn them on).
+func stats_text() -> String:
+	if fps_lbl and fps_lbl.text != "":
+		return fps_lbl.text
+	return "stats off (Settings: show stats)"
 
 func show_settings(v: bool) -> void:
 	settings_box.visible = v

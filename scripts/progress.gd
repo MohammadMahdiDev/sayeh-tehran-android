@@ -182,7 +182,18 @@ func from_dict(d: Dictionary) -> bool:
 	changed = true
 	return true
 
+## Review 2026-12-29: a save that fails is no longer silent; main shows a short line.
+signal save_failed
+var save_fails := 0
+
 func save(path := PATH) -> bool:
+	var ok := _save(path)
+	if not ok:
+		save_fails += 1
+		save_failed.emit()
+	return ok
+
+func _save(path: String) -> bool:
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
