@@ -15,6 +15,20 @@ var lane_dashes := 0
 var center_lines := 0   # solid double yellow centre dividers painted (smoke)
 var express_centres := 0   # yellow centre painted on an expressway class (must stay 0, smoke)
 var oneway_lane_roads := 0   # one-way carriageways painted with dashed lane dividers only (smoke)
+## 12-30 (owner's screenshot on Saeedi: no rail along the expressway): steel guardrail on both edges
+## of every motorway/trunk (class 0/1) piece that is clear of junctions, other asphalt and bridge decks.
+## One merged mesh per tile (1 draw call, shared steel material, no shadow, drawn to RAIL_RANGE), no
+## collision: the rail stands RAIL_OFF beyond the asphalt edge, so every lane stays clear of it.
+const RAIL_OFF := 0.38
+const RAIL_BEAM := 0.05
+const RAIL_RANGE := 230.0
+const RAIL_COL := Color(0.72, 0.74, 0.77)
+const RAIL_POST_COL := Color(0.56, 0.58, 0.61)
+static var guardrail_tiles := 0
+static var guardrail_segs := 0      # 8 m pieces x sides built
+static var guardrail_posts := 0
+static var guardrail_tris := 0
+static var _rail_mat: Material
 const DIR := "res://assets/map/"
 const LOAD_M := 900.0
 const FREE_M := 1200.0
@@ -115,6 +129,7 @@ const BAKE_PX := 512   # per 640 m tile (1.25 m a pixel); the limit is 1024
 const STAGES := ["parse", "roads", "walk", "asphalt", "paint", "names", "furn_plan", "furn_cell", "block_plan", "block_cell", "shapes"]
 
 var index: Dictionary = {}
+var _rects := {}   # file -> rect (index once; _tile_rect used to scan all 70 tiles on every call)
 var focus := Vector3.ZERO
 var velocity := Vector3.ZERO   # of the focus, smoothed (look-ahead)
 var _last_focus := Vector3.ZERO
@@ -228,6 +243,9 @@ func _ready() -> void:
 	name = "Streamer"
 	var f := FileAccess.open(DIR + "index.json", FileAccess.READ)
 	index = JSON.parse_string(f.get_as_text())
+	_rects.clear()
+	for t in index["tiles"]:
+		_rects[t["file"]] = t["rect"]
 	if _road_mat == null:
 		_road_mat = MeshKit.ground_mat("muse_asphalt", 4.0, 0.9)
 		_walk_mat = MeshKit.ground_mat("muse_sidewalk", 2.4, 0.85)
@@ -426,6 +444,7 @@ func _step(sync: bool) -> bool:
 			j["stage"] = 1
 		1:
 			if _roads(j):
+				_commit_rails(j)
 				j["stage"] = 2
 		2:
 			_commit_walk(j)
@@ -607,6 +626,12 @@ func _roads(j: Dictionary) -> bool:
 		j["dash"] = 2.0
 		j["paint"] = {}
 		j["n_paint"] = 0
+		var rst := SurfaceTool.new()
+		rst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		j["rail_st"] = rst
+		j["rail_n"] = 0
+		if j["data"].has("decks"):
+			j["deck_cells"] = _deck_cells(j["data"]["decks"])
 		for k in ["road_st", "walk_st"]:
 			var t := SurfaceTool.new()
 			t.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -744,7 +769,96 @@ func _roads(j: Dictionary) -> bool:
 							lane_dashes += 1
 				s += 8.0
 			j["dash"] = s - L
+		# 12-30: guardrail along each edge of an expressway piece (never at a junction, on another
+		# road's asphalt, or under a bridge deck whose parapet already stands there)
+		if rail_ok(cls, hw) and not _crossing(j, a + d * (L * 0.5), ri, d):
+			for sg in [-1.0, 1.0]:
+				var ro: Vector3 = side * (hw + RAIL_OFF) * sg
+				if _on_other_asphalt(j, a + d * 0.2 + ro, ri) or _on_other_asphalt(j, a + d * (L * 0.5) + ro, ri) \
+						or _on_other_asphalt(j, a + d * (L - 0.2) + ro, ri):
+					continue
+				if _rail_under_deck(j, a + ro) or _rail_under_deck(j, p + ro):
+					continue
+				_rail_piece(j, a + ro, p + ro, d, side * sg, y)
 	return j["road_i"] >= roads.size()
+
+## 12-30: guardrails only along motorway/trunk (class 0/1) pieces at least 7 m wide (hw >= 3.5).
+static func rail_ok(cls: int, hw: float) -> bool:
+	return cls <= 1 and hw >= 3.5
+
+## True when p (on a road edge) lies within a deck's half width + 1.5 m: the deck has its own parapet.
+func _rail_under_deck(j: Dictionary, p: Vector3) -> bool:
+	if not j.has("deck_cells"):
+		return false
+	var cells: Dictionary = j["deck_cells"]
+	if cells.is_empty():
+		return false
+	var cell := Vector2i(floori(p.x / DECK_CELL), floori(p.z / DECK_CELL))
+	for gx in [-1, 0, 1]:
+		for gz in [-1, 0, 1]:
+			var segs: PackedFloat32Array = cells.get(cell + Vector2i(gx, gz), PackedFloat32Array())
+			for i in range(0, segs.size(), 7):
+				var abx := segs[i + 3] - segs[i]
+				var abz := segs[i + 5] - segs[i + 2]
+				var t := clampf(((p.x - segs[i]) * abx + (p.z - segs[i + 2]) * abz) / maxf(abx * abx + abz * abz, 0.01), 0.0, 1.0)
+				var dx := p.x - (segs[i] + abx * t)
+				var dz := p.z - (segs[i + 2] + abz * t)
+				var hw := segs[i + 6] + 1.5
+				if dx * dx + dz * dz < hw * hw:
+					return true
+	return false
+
+## One rail piece (a <= 8 m road piece, one side): a steel beam (both faces + top cap, 6 tris) and one
+## post on the ground (5 quads, 10 tris). `nrm` points away from the road; the post base sits below the
+## sidewalk level (-0.05 m) so it never floats.
+func _rail_piece(j: Dictionary, a: Vector3, p: Vector3, d: Vector3, nrm: Vector3, y: float) -> void:
+	var st: SurfaceTool = j["rail_st"]
+	var dv := p - a
+	var L := dv.length()
+	if L < 0.5:
+		return
+	var dir := dv / L
+	var n := Vector3(nrm.x, 0.0, nrm.z).normalized()
+	var e := dir * 0.12
+	var a0 := a - e + Vector3(0, y, 0)
+	var b0 := p + e + Vector3(0, y, 0)
+	var lo := Vector3(0, 0.46, 0)
+	var hi := Vector3(0, 0.76, 0)
+	var nb := n * RAIL_BEAM
+	# beam: road-side face, far-side face and top
+	MeshKit.quad(st, a0 - nb + lo, b0 - nb + lo, b0 - nb + hi, a0 - nb + hi, -n, RAIL_COL)
+	MeshKit.quad(st, a0 + nb + lo, b0 + nb + lo, b0 + nb + hi, a0 + nb + hi, n, RAIL_COL)
+	MeshKit.quad(st, a0 - nb + hi, b0 - nb + hi, b0 + nb + hi, a0 + nb + hi, Vector3.UP, RAIL_COL)
+	# post at the middle, grounded
+	var c := (a0 + b0) * 0.5
+	var pbot := c + Vector3(0, -0.05, 0)   # base sits 5 cm below the road surface: never floats
+	var ptop := c + hi + Vector3(0, 0.04, 0)
+	var u := dir * 0.055
+	var v := n * 0.055
+	MeshKit.quad(st, pbot - u - v, pbot + u - v, ptop + u - v, ptop - u - v, -v, RAIL_POST_COL)
+	MeshKit.quad(st, pbot - u + v, pbot + u + v, ptop + u + v, ptop - u + v, v, RAIL_POST_COL)
+	MeshKit.quad(st, pbot - u - v, pbot - u + v, ptop - u + v, ptop - u - v, -u, RAIL_POST_COL)
+	MeshKit.quad(st, pbot + u - v, pbot + u + v, ptop + u + v, ptop + u - v, u, RAIL_POST_COL)
+	MeshKit.quad(st, ptop - u - v, ptop + u - v, ptop + u + v, ptop - u + v, Vector3.UP, RAIL_POST_COL)
+	j["rail_n"] = int(j.get("rail_n", 0)) + 1
+	guardrail_segs += 1
+	guardrail_posts += 1
+	guardrail_tris += 16
+
+## Commits the tile's guardrails as ONE merged mesh (one draw call; shared steel material; no shadow).
+func _commit_rails(j: Dictionary) -> void:
+	var st: SurfaceTool = j.get("rail_st")
+	if st == null or int(j.get("rail_n", 0)) == 0:
+		return
+	if _rail_mat == null:
+		_rail_mat = MeshKit.material(0.55, 0.65)
+	var mi := MeshKit.mesh_instance(st, _rail_mat)
+	mi.name = "Guardrails"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = RAIL_RANGE
+	mi.visibility_range_end_margin = 10.0
+	(j["node"] as Node3D).add_child(mi)
+	guardrail_tiles += 1
 
 ## Lane-marking plan for one tile road piece (12-30): nl lane count from the width, centre = "" (none),
 ## "single" or "double" solid yellow (two-way streets only: 1 line on 2-3 lanes, 2 on 4+), offs = offsets
@@ -2370,12 +2484,14 @@ func _bake_step() -> void:
 
 ## Keeps at most BAKE_KEEP baked tile textures, dropping the ones farthest from the focus first.
 func _prune_baked() -> void:
+	# 12-30 audit: only a bake FARTHER than BAKE_REFRESH_M is dropped; a nearer one would be re-queued
+	# by _update_sets the next check and bake again (the only way this cap could ever churn).
 	while baked.size() > BAKE_KEEP:
 		var worst := ""
 		var wd := -1.0
 		for k in baked:
 			var d := _rect_dist(_tile_rect(k), focus)
-			if d > wd:
+			if d >= BAKE_REFRESH_M and d > wd:
 				wd = d
 				worst = k
 		if worst == "":
@@ -2392,10 +2508,7 @@ static func _neighbour_files(file: String) -> Array:
 	return ["t_%d_%d.json" % [x - 1, z], "t_%d_%d.json" % [x + 1, z], "t_%d_%d.json" % [x, z - 1], "t_%d_%d.json" % [x, z + 1]]
 
 func _tile_rect(file: String) -> Array:
-	for t in index["tiles"]:
-		if t["file"] == file:
-			return t["rect"]
-	return [0, 0, 0, 0]
+	return _rects.get(file, [0, 0, 0, 0])
 
 ## The named street under p (within its half width + 4 m) among the loaded tiles, or "".
 func road_at(p: Vector3) -> String:

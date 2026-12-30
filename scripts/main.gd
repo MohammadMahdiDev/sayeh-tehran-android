@@ -1672,10 +1672,47 @@ func _tutor_arrow_update() -> void:
 	if tutor_arrow:
 		tutor_arrow.visible = false
 
+## 12-30 (owner: «دوباره لگ خورد و اومد بیرون»): one line every 20 s in user://play_trace.txt (debug
+## builds only; the release build writes no file log), with RAM, GPU memory, texture memory, tiles
+## loaded/baked, cars and node/object counts: a run that dies then shows on the next start whether
+## memory was climbing and how far it got. Nothing is written on the title screen.
+var _mem_t := 20.0
+func _mem_trace(delta: float) -> void:
+	if not OS.is_debug_build() or phase == Phase.TITLE:
+		return
+	_mem_t -= delta
+	if _mem_t > 0.0:
+		return
+	_mem_t = 20.0
+	var line := mem_line()
+	var f := FileAccess.open("user://play_trace.txt", FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open("user://play_trace.txt", FileAccess.WRITE)
+	if f:
+		f.seek_end()
+		f.store_line(line)
+		f.close()
+
+## The memory snapshot shared by the play trace and SMOKE MEMORY.
+func mem_line() -> String:
+	return "play_trace t=%ds RAM=%dMB gpu=%dMB tex=%dMB tiles=%d baked=%d cars=%d traffic=%d nodes=%d objects=%d orphans=%d fps=%d" % [
+		int(Time.get_ticks_msec() / 1000),
+		OS.get_static_memory_usage() / 1048576,
+		int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+		int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0),
+		streamer.tiles.size() if streamer else 0,
+		streamer.baked.size() if streamer else 0,
+		cars.size(), traffic.size(),
+		int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		Engine.get_frames_per_second()]
+
 func _process_timed(delta: float) -> void:
 	_dynamic_scale(delta)
 	_remember_pos(delta)
 	_tutor_tick(delta)   # C3
+	_mem_trace(delta)
 	if day_night:   # Phase 10h: the HUD clock, rebuilt only when the game minute changes
 		var mins := int(day_night.hour * 60.0)
 		if mins != _clock_min:

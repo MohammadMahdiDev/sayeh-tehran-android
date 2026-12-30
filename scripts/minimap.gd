@@ -73,6 +73,13 @@ var _cache_scale := 1.0
 var _no_pulse := false
 var _pulses: Array = []            # [position, size] of the target icons, for the live pulse
 var cache_redraws := 0             # counted for the profiler and the smoke test
+## 12-30 lag audit: the full map was redrawn every frame while open (60 Hz of 70 tiles + labels +
+## StyleBoxFlat allocations). It is now redrawn at most 12 Hz (the pulse), on every input, and its
+## StyleBoxFlat / clock-pill boxes are cached instead of being made on each draw.
+var _full_t := 0.0
+var _sb_cache := {}
+var _clock_sb: StyleBoxFlat
+var _dist_sb: StyleBoxFlat
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -301,7 +308,10 @@ func _process_timed(delta: float) -> void:
 	_metres = lerpf(_metres, want, 1.0 - exp(-delta * 1.8))
 	update_route(delta)
 	if full_open:
-		queue_redraw()
+		_full_t -= delta
+		if _full_t <= 0.0 and target() != Vector3.INF:
+			_full_t = 1.0 / 12.0
+			queue_redraw()
 		return
 	if _cache_vp == null:
 		_make_cache()
@@ -385,6 +395,16 @@ func _draw_map() -> void:
 			var tr: Rect2 = b["rect"]
 			if not tr.intersects(view):
 				continue
+			if tr.encloses(view):
+				# 12-30: the tile under the player covers the whole view: the clipped tile polygon IS the
+				# disc, so no Geometry2D.intersect_polygons call (and its allocations) is needed
+				var all_uv := PackedVector2Array()
+				for q in pts:
+					var wq := mini_world(q - c, player_pos, ppm, rot)
+					var tq := tile_uv(tr, wq.x, wq.z)
+					all_uv.append(Vector2(clampf(tq.x, 0.0, 1.0), clampf(tq.y, 0.0, 1.0)))
+				_cv.draw_polygon(pts, PackedColorArray([Color(1, 1, 1, 1)]), all_uv, b["tex"])
+				continue
 			# the quad is grown by half a texel; the UVs are clamped, so the edge texel is repeated into
 			# the neighbour and no transparent seam shows between two tiles
 			var quad := PackedVector2Array()
@@ -443,10 +463,21 @@ func _draw_overlay() -> void:
 	# brushed champagne-gold ring (deep gold band + bright highlight + soft glow)
 	_cv.draw_arc(c + Vector2(0, 2), R + 13.5, 0, TAU, 64, Color(0, 0, 0, 0.30), 6.0, true)
 	_cv.draw_arc(c, R + 5.0, 0, TAU, 64, Color(0.04, 0.05, 0.075, 0.88), 10.0, true)
+	# 12-30: the 72 compass ticks were 72 draw_line calls on every cache redraw; now two batched calls
+	var t_long := PackedVector2Array()
+	var t_short := PackedVector2Array()
+	var t_col := PackedColorArray()
 	for k in 72:
 		var tv := Vector2.from_angle(rot + TAU * k / 72.0 - PI * 0.5)
-		var long := k % 18 == 0
-		_cv.draw_line(c + tv * (R + (6.0 if long else 8.0)), c + tv * (R + 10.2), Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.85 if long else 0.38), 2.0 if long else 1.1, true)
+		if k % 18 == 0:
+			t_long.append(c + tv * (R + 6.0)); t_long.append(c + tv * (R + 10.2))
+		else:
+			t_short.append(c + tv * (R + 8.0)); t_short.append(c + tv * (R + 10.2))
+			t_col.append(Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38)); t_col.append(Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38))
+	if t_long.size() > 0:
+		_cv.draw_multiline(t_long, Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.85), 1.9, true)
+	if t_short.size() > 0:
+		_cv.draw_multiline_colors(t_short, t_col, 1.0, true)
 	var hp := bar if bar >= 0.0 else 1.0
 	var g0 := PI * 1.03
 	var g1 := PI * 1.47
@@ -484,12 +515,13 @@ func _draw_overlay() -> void:
 		var d := distance_left()
 		var txt := ("%d متر" % int(d)) if d < 1000.0 else ("%.1f کیلومتر" % (d / 1000.0))
 		var pill := Rect2(Vector2(c.x - 68.0, r.end.y + 28.0), Vector2(136, 30))   # below the ring (ends y 361.5)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.80)
-		sb.set_corner_radius_all(15)
-		sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.55)
-		sb.set_border_width_all(1)
-		_cv.draw_style_box(sb, pill)
+		if _dist_sb == null:
+			_dist_sb = StyleBoxFlat.new()
+			_dist_sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.80)
+			_dist_sb.set_corner_radius_all(15)
+			_dist_sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.55)
+			_dist_sb.set_border_width_all(1)
+		_cv.draw_style_box(_dist_sb, pill)
 		# a small navigation arrow at the left of the pill, in the route's electric cyan
 		var ap := pill.position + Vector2(20, 15)
 		_cv.draw_colored_polygon(PackedVector2Array([ap + Vector2(6, -7), ap + Vector2(-1, 7), ap + Vector2(0, 1), ap + Vector2(-7, 0)]), C_GPS)
@@ -509,12 +541,13 @@ func _clock_pill() -> void:
 	var c := mini_rect().get_center()
 	# sits in the free strip between the top bar (ends y 62) and the ring (top y 98.5): zero overlap
 	var ck := Rect2(c.x - 50.0, 66.0, 100.0, 26.0)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.82)
-	sb.set_corner_radius_all(13)
-	sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.5)
-	sb.set_border_width_all(1)
-	_cv.draw_style_box(sb, ck)
+	if _clock_sb == null:
+		_clock_sb = StyleBoxFlat.new()
+		_clock_sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.82)
+		_clock_sb.set_corner_radius_all(13)
+		_clock_sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.5)
+		_clock_sb.set_border_width_all(1)
+	_cv.draw_style_box(_clock_sb, ck)
 	_cv.draw_string(font, Vector2(ck.position.x, ck.position.y + 18.5), clock_text, HORIZONTAL_ALIGNMENT_CENTER, ck.size.x, 18, C_INK)
 
 static func _rim(v: Vector2, lim: float) -> Vector2:
@@ -716,15 +749,19 @@ func _draw_full() -> void:
 	for i in chips.size():
 		var rc: Rect2 = chips[i]
 		var on := filter == i
-		var sb2 := StyleBoxFlat.new()
-		sb2.set_corner_radius_all(18)
-		sb2.anti_aliasing = true
-		if on:
-			sb2.bg_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.92)
-		else:
-			sb2.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.55)
-			sb2.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38)
-			sb2.set_border_width_all(1)
+		var ckey := "chip|%d|%s" % [i, str(on)]
+		var sb2: StyleBoxFlat = _sb_cache.get(ckey, null)
+		if sb2 == null:
+			sb2 = StyleBoxFlat.new()
+			sb2.set_corner_radius_all(18)
+			sb2.anti_aliasing = true
+			if on:
+				sb2.bg_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.92)
+			else:
+				sb2.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, 0.55)
+				sb2.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38)
+				sb2.set_border_width_all(1)
+			_sb_cache[ckey] = sb2
 		_cv.draw_style_box(sb2, rc)
 		_cv.draw_string(font, Vector2(rc.position.x, rc.position.y + 24.0), _chip_defs()[i][0], HORIZONTAL_ALIGNMENT_CENTER, rc.size.x, 18, Color(0.06, 0.07, 0.09) if on else C_INK)
 	# ---- bottom-left translucent smoked-glass info card: active waypoint distance and time
@@ -764,12 +801,16 @@ func _draw_full() -> void:
 
 ## Rounded smoked-glass card with a brushed champagne-gold hairline (new map style, 12-30).
 func _glass_card(rc: Rect2, radius: int, alpha := 0.86, border := 0.5, bw := 2) -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, alpha)
-	sb.set_corner_radius_all(radius)
-	sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, border)
-	sb.set_border_width_all(bw)
-	sb.anti_aliasing = true
+	var key := "g|%d|%.2f|%.2f|%d" % [radius, alpha, border, bw]
+	var sb: StyleBoxFlat = _sb_cache.get(key, null)
+	if sb == null:
+		sb = StyleBoxFlat.new()
+		sb.bg_color = Color(C_GLASS.r, C_GLASS.g, C_GLASS.b, alpha)
+		sb.set_corner_radius_all(radius)
+		sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, border)
+		sb.set_border_width_all(bw)
+		sb.anti_aliasing = true
+		_sb_cache[key] = sb
 	_cv.draw_style_box(sb, rc)
 
 func _bar_rect() -> Rect2:
@@ -806,6 +847,7 @@ func _recenter_rect() -> Rect2:
 func open_full(v: bool) -> void:
 	full_open = v
 	_cache_sig = []
+	_full_t = 0.0
 	_touches.clear()
 	if v:
 		_idx = get_index()

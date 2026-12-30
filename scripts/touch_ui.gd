@@ -227,8 +227,10 @@ func _ready() -> void:
 	map.visible = false
 	root.add_child(map)
 	area_lbl = _label(font_b, 40, HORIZONTAL_ALIGNMENT_CENTER)
-	area_lbl.anchor_left = 0; area_lbl.anchor_right = 1; area_lbl.anchor_top = 0.80; area_lbl.anchor_bottom = 0.80
-	area_lbl.offset_bottom = 60
+	# 12-30 (owner's screenshot on Saeedi: the street name sat straight across the 0 km/h dial): placed
+	# by _place_area(), above the speedometer while driving and at the usual spot on foot.
+	area_lbl.anchor_left = 0; area_lbl.anchor_right = 1; area_lbl.anchor_top = 0; area_lbl.anchor_bottom = 0
+	area_lbl.offset_top = 480; area_lbl.offset_bottom = 540
 	area_lbl.add_theme_constant_override("outline_size", 10)
 	area_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	area_lbl.modulate.a = 0.0
@@ -528,6 +530,20 @@ func show_title(v: bool) -> void:
 func show_area(name: String) -> void:
 	area_lbl.text = name
 	_area_t = 4.0
+	_place_area()
+
+## 12-30: bottom-centre banner height; while in a car its bottom edge sits AREA_GAP px above the top of
+## the speedometer dial (dial_center().y - DIAL_R * scale), so the two never overlap.
+const AREA_H := 60.0
+const AREA_GAP := 12.0
+func _place_area() -> void:
+	var sz := root.size if root and root.size.y > 1.0 else get_viewport().get_visible_rect().size
+	var y := sz.y * 0.80
+	if gauges and gauges.in_car:
+		var s := lerpf(1.0, btn_scale, 0.6)
+		y = minf(y, gauges.dial_center().y - HudGauges.DIAL_R * s - AREA_GAP - AREA_H)
+	area_lbl.offset_top = y
+	area_lbl.offset_bottom = y + AREA_H
 
 ## v9.5 A: one mesh for all the backgrounds (fill and border of every visible button, vertex colours):
 ## a StyleBox each cost one draw call per button (run 116: 8 in the car), the mesh costs one.
@@ -883,6 +899,7 @@ func _process_timed(_d: float) -> void:
 			map.clock_text = ck
 	if _area_t > 0.0:
 		_area_t = maxf(_area_t - _d, 0.0)
+		_place_area()
 		area_lbl.modulate.a = clampf(minf((4.0 - _area_t) / 0.6, _area_t / 0.9), 0.0, 1.0)
 	area_lbl.visible = _area_t > 0.0   # B1: a faded-out area name is not drawn at all
 	if _pop_t > 0.0:

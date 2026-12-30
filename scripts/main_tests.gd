@@ -1857,6 +1857,151 @@ func _jump_bus_test() -> String:
 		return "jump/bus: top=%.2f car_top=%.2f clipped=%s mantled_at=%d on_roof=%s inside=%s" % [top, car_top, clipped, mantled_at, on_roof, inside_foot]
 	return ""
 
+## 12-30 (owner's screenshot on Saeedi: no rail along the expressway): steel guardrails on the
+## motorway/trunk edges. Checks the plan (class 0/1 only, offset outside the asphalt so the widest
+## vehicle keeps clear), the built tiles (a merged single-surface Guardrails mesh per tile, grounded
+## vertices between the road surface and 0.95 m) and the counters.
+func _guardrail_test() -> String:
+	var plan_ok: bool = Streamer.rail_ok(0, 6.0) and Streamer.rail_ok(1, 5.45) and Streamer.rail_ok(1, 3.8) \
+		and not Streamer.rail_ok(2, 7.1) and not Streamer.rail_ok(3, 3.8) and not Streamer.rail_ok(4, 3.0) and not Streamer.rail_ok(1, 3.0)
+	# the widest vehicle (bus 2.55 m wide) in the outermost lane ends 0.5 + 1.65 - 1.275 = 0.875 m inside
+	# the asphalt edge; the rail inner face stands RAIL_OFF - RAIL_BEAM outside it
+	var lane_clear: float = Streamer.RAIL_OFF - Streamer.RAIL_BEAM + (0.5 + Streamer.LANE_W * 0.5 - 2.55 * 0.5)
+	var tiles_n := 0
+	var tris := 0
+	var low := 1e9
+	var high := -1e9
+	var one_surf := true
+	var no_shadow := true
+	if streamer:
+		for f in streamer.tiles:
+			var t: Dictionary = streamer.tiles[f]
+			if t["state"] != "ready":
+				continue
+			var g := (t["node"] as Node3D).get_node_or_null("Guardrails") as MeshInstance3D
+			if g == null:
+				continue
+			tiles_n += 1
+			if g.mesh.get_surface_count() != 1:
+				one_surf = false
+			if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				no_shadow = false
+			var vs: PackedVector3Array = g.mesh.get_faces()
+			tris += vs.size() / 3
+			for v in vs:
+				low = minf(low, v.y)
+				high = maxf(high, v.y)
+	var ground_ok: bool = tiles_n > 0 and low < 0.05 and low > -0.15 and high < 0.95 and high > 0.6
+	var ok: bool = plan_ok and lane_clear > 0.5 and one_surf and no_shadow and ground_ok \
+		and Streamer.guardrail_segs > 0 and tris > 0 and tris <= Streamer.guardrail_tris
+	print("SMOKE GUARDRAIL tiles=%d segs=%d posts=%d tris=%d mesh_tris=%d y=[%.2f..%.2f] lane_clear=%.2f one_surface=%s ok=%s" % [
+		tiles_n, Streamer.guardrail_segs, Streamer.guardrail_posts, Streamer.guardrail_tris, tris, low, high, lane_clear, one_surf, ok])
+	if not ok:
+		return "guardrail: plan=%s clear=%.2f tiles=%d one_surf=%s ground=%s y=[%.2f..%.2f] segs=%d" % [plan_ok, lane_clear, tiles_n, one_surf, ground_ok, low, high, Streamer.guardrail_segs]
+	return ""
+
+## 12-30: white tyres (owner's screenshot: the yellow Xantia taxi had solid white tyres). Every car
+## GLB is scanned: a material named wheel/tyre/tire/rubber whose base-colour texture averages brighter
+## than 0.46 (or whose factor is lighter than 0.2) is a white/missing tyre. No embedded car picture may
+## be larger than 1024 px (the Xantia's 2048 px wheel and glass pictures held ~40 MB VRAM).
+func _tyre_test() -> String:
+	var dirs := ["res://assets/cars", "res://assets/cars_v2", "res://assets/models_sk", "res://assets/models_muse"]
+	var files := 0
+	var mats := 0
+	var worst := 0.0
+	var worst_name := ""
+	var bad: Array = []
+	var big: Array = []
+	var x_w := 0
+	var x_h := 0
+	var xantia_worst := 0.0
+	for d: String in dirs:
+		var da := DirAccess.open(d)
+		if da == null:
+			continue
+		for fn: String in da.get_files():
+			if not fn.ends_with(".glb"):
+				continue
+			var f := FileAccess.open(d + "/" + fn, FileAccess.READ)
+			if f == null:
+				continue
+			var head := f.get_buffer(20)
+			if head.size() < 20:
+				continue
+			var jlen := head.decode_u32(12)
+			var jd_raw = JSON.parse_string(f.get_buffer(jlen).get_string_from_utf8())
+			if not (jd_raw is Dictionary):
+				continue
+			var jd: Dictionary = jd_raw
+			files += 1
+			var bin_off := 20 + jlen + 8
+			var images: Array = jd.get("images", [])
+			var textures: Array = jd.get("textures", [])
+			var bvs: Array = jd.get("bufferViews", [])
+			for im: Dictionary in images:
+				if not im.has("bufferView"):
+					continue
+				var bv: Dictionary = bvs[int(im["bufferView"])]
+				f.seek(bin_off + int(bv.get("byteOffset", 0)))
+				var ib := f.get_buffer(mini(int(bv["byteLength"]), 32))
+				if ib.size() >= 24 and ib[0] == 0x89 and ib[1] == 0x50:
+					var w := (ib[16] << 24) | (ib[17] << 16) | (ib[18] << 8) | ib[19]
+					var h := (ib[20] << 24) | (ib[21] << 16) | (ib[22] << 8) | ib[23]
+					if w > 1024 or h > 1024:
+						big.append("%s:%s %dx%d" % [fn, String(im.get("name", "?")), w, h])
+			for m: Dictionary in jd.get("materials", []):
+				var mn := String(m.get("name", "")).to_lower()
+				if not (mn.contains("wheel") or mn.contains("tyre") or mn.contains("tire") or mn.contains("rubber")):
+					continue
+				var pbr: Dictionary = m.get("pbrMetallicRoughness", {})
+				var lum := 1.0
+				var dim := Vector2i.ZERO
+				if pbr.has("baseColorTexture"):
+					var ti := int((pbr["baseColorTexture"] as Dictionary).get("index", 0))
+					var src := int((textures[ti] as Dictionary).get("source", 0))
+					var im2: Dictionary = images[src]
+					var bv2: Dictionary = bvs[int(im2["bufferView"])]
+					f.seek(bin_off + int(bv2.get("byteOffset", 0)))
+					var raw := f.get_buffer(int(bv2["byteLength"]))
+					var img := Image.new()
+					var ok_img := false
+					if String(im2.get("mimeType", "")).contains("jpeg") or String(im2.get("name", "")).ends_with(".jpg"):
+						ok_img = img.load_jpg_from_buffer(raw) == OK
+					else:
+						ok_img = img.load_png_from_buffer(raw) == OK
+					if not ok_img or img.is_empty():
+						bad.append("%s:%s unreadable" % [fn, mn])
+						continue
+					dim = img.get_size()
+					img.resize(8, 8, Image.INTERPOLATE_BILINEAR)
+					lum = 0.0
+					for y in 8:
+						for x in 8:
+							var c := img.get_pixel(x, y)
+							lum += (c.r + c.g + c.b) / 3.0
+					lum /= 64.0
+				elif pbr.has("baseColorFactor"):
+					var bcf: Array = pbr["baseColorFactor"]
+					var lin := (float(bcf[0]) + float(bcf[1]) + float(bcf[2])) / 3.0
+					lum = pow(lin, 1.0 / 2.2)
+				mats += 1
+				if lum > worst:
+					worst = lum
+					worst_name = "%s:%s" % [fn, mn]
+				if fn == "xantia.glb" and mn == "mflanc_wheel":
+					x_w = dim.x
+					x_h = dim.y
+					xantia_worst = lum
+				if lum > 0.46 or dim.x > 1024 or dim.y > 1024:
+					bad.append("%s:%s %.2f %dx%d" % [fn, mn, lum, dim.x, dim.y])
+			f.close()
+	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35
+	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f big_images=%d bad=%d ok=%s" % [
+		files, mats, worst_name, worst, x_w, x_h, xantia_worst, big.size(), bad.size(), ok])
+	if not ok:
+		return "tyres: bad=%s big=%s xantia=%dx%d %.2f" % [str(bad), str(big), x_w, x_h, xantia_worst]
+	return ""
+
 func _road_detail_test() -> String:
 	var p := Vector3(123.4, 0, -56.7)
 	var stable := Streamer.hash01(p, 2) == Streamer.hash01(p, 2) and Streamer.decal_plan(p) == Streamer.decal_plan(p)
@@ -1876,6 +2021,9 @@ func _road_detail_test() -> String:
 	var rd_err := _road_divider_test()
 	if rd_err != "":
 		return rd_err
+	var gr_err := _guardrail_test()
+	if gr_err != "":
+		return gr_err
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
 	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
 	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
@@ -2209,6 +2357,8 @@ func _smoke() -> void:
 			eco_err = _ao_test()   # E3
 		if eco_err == "":
 			eco_err = _road_detail_test()   # E4
+		if eco_err == "":
+			eco_err = _tyre_test()   # 12-30: white tyres / huge car pictures
 		if eco_err == "":
 			eco_err = _tex_import_test()   # E5 (reverted: now checks the APK-size-safe lossy import)
 		if eco_err != "":
@@ -2601,6 +2751,20 @@ func _smoke() -> void:
 		print("SMOKE FAIL: hud gauges")
 		get_tree().quit(1)
 		return
+	# 12-30: the street-name banner never sits on the speedometer dial (owner's screenshot on Saeedi)
+	ui.show_area("بزرگراه آیت‌الله سعیدی")
+	var ar: Rect2 = ui.area_lbl.get_global_rect()
+	var dc: Vector2 = gg.dial_center()
+	var dr: float = ui.HudGauges.DIAL_R * lerpf(1.0, ui.btn_scale, 0.6)
+	var nearest := Vector2(clampf(dc.x, ar.position.x, ar.end.x), clampf(dc.y, ar.position.y, ar.end.y))
+	var area_ok: bool = ar.size.y > 10.0 and nearest.distance_to(dc) > dr + 4.0 and ar.end.y < dc.y - dr
+	print("SMOKE AREATOAST rect=%s dial_top=%.1f gap=%.1f ok=%s" % [ar, dc.y - dr, (dc.y - dr) - ar.end.y, area_ok])
+	ui._area_t = 0.0
+	ui.area_lbl.visible = false
+	if not area_ok:
+		print("SMOKE FAIL: area toast overlaps the speedometer")
+		get_tree().quit(1)
+		return
 	# Phase 10ap: Eram Park's Ferris wheel and lake (owner's pack images 05 and 14)
 	var eram := get_node_or_null("Places/Place_eram_park")
 	var fw: Node3D = eram.get_node_or_null("FerrisWheel") if eram else null
@@ -2837,6 +3001,15 @@ func _smoke() -> void:
 		return
 	if fw == null or not lake_ok or fw_tris > 25000:
 		print("SMOKE FAIL: eram wheel")
+		get_tree().quit(1)
+		return
+	# 12-30: memory snapshot + the 20 s play trace (user://play_trace.txt) for the next phone run
+	_mem_t = 0.0
+	_mem_trace(0.0)
+	var mt_ok := FileAccess.file_exists("user://play_trace.txt") and FileAccess.get_file_as_string("user://play_trace.txt").contains("play_trace")
+	print("SMOKE MEMORY %s write=%s" % [mem_line(), mt_ok])
+	if not mt_ok:
+		print("SMOKE FAIL: play trace not written")
 		get_tree().quit(1)
 		return
 	print("SMOKE OK: cars=%d traffic=%d npcs=%d speed=%.1f" % [cars.size(), traffic.size(), npcs.size(), sp])
