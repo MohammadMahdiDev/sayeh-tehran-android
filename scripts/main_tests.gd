@@ -626,8 +626,34 @@ func _map_align_test() -> String:
 	m._zoom = zoom0
 	if tuv_err > 0.0001 or fs_err > 0.01 or fb_err > 0.01:
 		return "mapalign: full map uv %.4f w2s %.3f s2w %.3f" % [tuv_err, fs_err, fb_err]
-	print("SMOKE MAPALIGN base=%dx%d px_per_m=%.2f palette=%s drift=%.3f tile_road=%.3f block=%.3f graph=%.3f (walk %d/%d) tiles=%d off_grid=%d mats=%d road_lum=%.2f walk_lum=%.2f proj_err=%.3f" % [
-		iw, ih, sm.x, str(count), drift, road_pct, block_pct, g_pct, g_walk, g_n, tile_n, off_grid, mats.size(), l_road, l_walk, maxf(perr, maxf(fs_err, fb_err))])
+	# 7) the tile bake camera (no render in headless): straight down, east right and north up, so the tile
+	# pixels a world point (x,z) lands on are tile_uv; and physics interpolation OFF - with the project's
+	# physics_interpolation on, the hopping bake camera was drawn between physics ticks and tiles baked
+	# shifted (owner's 12-30 full map: Azadi square copied into a neighbour tile, seams at every edge)
+	var bcam := Streamer.new_bake_cam()
+	var br := [640.0, -1280.0, 1280.0, -640.0]
+	var bx := Streamer.bake_xf(br)
+	var binv := bx.affine_inverse()
+	var cam_err := 0.0
+	for wp: Vector2 in [Vector2(700.0, -1200.0), Vector2(1270.0, -650.0), Vector2(660.0, -690.0), Vector2(960.0, -960.0)]:
+		var loc := binv * Vector3(wp.x, 0.0, wp.y)
+		var uv := Vector2(loc.x / 640.0 + 0.5, 0.5 - loc.y / 640.0)
+		cam_err = maxf(cam_err, uv.distance_to(Minimap.tile_uv(Rect2(640.0, -1280.0, 640.0, 640.0), wp.x, wp.y)))
+	# a point 100 m north of the tile centre must land above it on the texture (v smaller) and a point
+	# 100 m east to the right (u larger): the same axes as the base image
+	var north := binv * Vector3(960.0, 0.0, -1060.0)
+	var east := binv * Vector3(1060.0, 0.0, -960.0)
+	var dirs_ok := north.y > 0.0 and east.x > 0.0 and absf(north.x) < 0.001 and absf(east.y) < 0.001
+	var interp_mode := bcam.physics_interpolation_mode
+	var cam_ok := cam_err < 0.0001 and dirs_ok and bx.origin.x == 960.0 and bx.origin.z == -960.0 \
+		and absf(bx.origin.y - 500.0) < 0.001 and bx.basis.determinant() > 0.999 \
+		and bcam.projection == Camera3D.PROJECTION_ORTHOGONAL and is_equal_approx(bcam.size, 640.0) \
+		and bcam.cull_mask == Streamer.MAP_LAYER and interp_mode == Node.PHYSICS_INTERPOLATION_MODE_OFF
+	bcam.free()
+	if not cam_ok:
+		return "mapalign: bake camera err=%.4f dirs=%s interp=%d" % [cam_err, dirs_ok, interp_mode]
+	print("SMOKE MAPALIGN base=%dx%d px_per_m=%.2f palette=%s drift=%.3f tile_road=%.3f block=%.3f graph=%.3f (walk %d/%d) tiles=%d off_grid=%d mats=%d road_lum=%.2f walk_lum=%.2f proj_err=%.3f bake_cam=%.4f" % [
+		iw, ih, sm.x, str(count), drift, road_pct, block_pct, g_pct, g_walk, g_n, tile_n, off_grid, mats.size(), l_road, l_walk, maxf(perr, maxf(fs_err, fb_err)), cam_err])
 	return ""
 
 ## How far a pixel may be from a palette colour and still count as that class (8-bit levels).
@@ -1706,6 +1732,20 @@ func _road_detail_test() -> String:
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
 	print("SMOKE LANEPAINT expressway_lane_dashes=%d (roads stage 6, info)" % (streamer.lane_dashes if streamer else -1))
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
+	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
+	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
+	var dp := Streamer._deck_path([0, 8.0, [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 0.0, 10.0]])
+	var dpts: Array = dp["pts"]
+	var dside: Array = dp["side"]
+	var j1: Vector3 = dpts[1] + dside[1] * 4.0
+	var jog_a: Vector3 = dpts[1] + dside[0] * 4.0     # where the previous straight segment's wall ended
+	var gap_old: float = Vector2(j1.x - jog_a.x, j1.z - jog_a.z).length()
+	var deck_geom_ok: bool = dp["hw"] == 4.0 and dpts.size() == 3 and dside.size() == 3 \
+		and absf(Streamer.deck_parapet(0.0)) < 0.0001 and absf(Streamer.deck_parapet(6.0) - Streamer.DECK_WALL) < 0.0001 \
+		and absf(Streamer.deck_bottom(0.0)) < 0.0001 and absf(Streamer.deck_bottom(2.0)) < 0.0001 \
+		and absf(Streamer.deck_bottom(6.0) - (6.0 - Streamer.DECK_SLAB)) < 0.001 \
+		and absf(dside[0].length() - 1.0) < 0.001 and absf(dside[2].length() - 1.0) < 0.001 and gap_old > 0.5
+	print("SMOKE DECKGEOM old_join_gap=%.2f parapet0=%.2f bottom0=%.2f bottom6=%.1f ok=%s" % [gap_old, Streamer.deck_parapet(0.0), Streamer.deck_bottom(0.0), Streamer.deck_bottom(6.0), deck_geom_ok])
 	# roads stage 4b: a car gets on a deck at the ramp's foot heading along it, rides it up, and a car on
 	# the road below or crossing the foot stays on the ground
 	Streamer._deck_add("_test", Streamer._deck_cells([[0, 10.0, [5000.0, 0.0, 5000.0, 5000.0, 6.0, 4925.0]]]))
@@ -1720,7 +1760,7 @@ func _road_detail_test() -> String:
 	var ride_ok := foot >= 0.0 and foot < 0.2 and absf(up_y - 3.0) < 0.05 and below < 0.0 and cross < 0.0 and aside < 0.0 and drop_ok and under_ok
 	print("SMOKE DECKRIDE under=%s" % under_ok)
 	print("SMOKE DECKRIDE foot=%.2f up=%.2f below=%.1f cross=%.1f aside=%.1f ok=%s" % [foot, up_y, below, cross, aside, ride_ok])
-	if not ride_ok:
+	if not ride_ok or not deck_geom_ok:
 		return "deck ride"
 	if not (stable and wear_ok and share_ok and Streamer.decals_built > 0):
 		return "road detail"

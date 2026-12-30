@@ -796,12 +796,63 @@ func _commit_asphalt(j: Dictionary) -> void:
 ## sides, parapets and square piers), vertex colours, no shadow: one draw call where a tile has decks.
 const DECK_SLAB := 1.0
 const DECK_WALL := 0.9
+const DECK_WALL_TAPER := 1.6   # the full parapet height is reached this high above the ground
+const DECK_THICK := 0.35      # parapet thickness
+const DECK_TOP_LIFT := 0.06
+const DECK_SOLID_FADE := 3.0   # below this height the deck becomes a solid embankment to the ground
+const DECK_SOLID_FULL := 5.0   # from here it is a 1 m slab on piers
 const DECK_PIER_STEP := 24.0
 const DECK_TOP_COL := Color(0.26, 0.26, 0.27)
 const DECK_CONC := Color(0.70, 0.68, 0.64)
 static var decks_built := 0   # smoke
 static var deck_top := 0.0    # smoke: highest deck point built
 static var _deck_mat: Material
+
+## Height of the underside of a deck whose top is at `y`: the ground on a low ramp (solid embankment,
+## nothing floating and no slab poking under the road), the 1 m slab from 5 m up (on piers).
+static func deck_bottom(y: float) -> float:
+	return maxf(y - DECK_SLAB, 0.0) * clampf((y - DECK_SOLID_FADE) / (DECK_SOLID_FULL - DECK_SOLID_FADE), 0.0, 1.0)
+
+## Parapet height above the deck top: grows from 0 at the ramp foot to DECK_WALL at DECK_WALL_TAPER,
+## so no wall sticks out of the ground road at the foot.
+static func deck_parapet(y: float) -> float:
+	var t := clampf((y - 0.1) / DECK_WALL_TAPER, 0.0, 1.0)
+	return DECK_WALL * t * t * (3.0 - 2.0 * t)
+
+## One deck polyline as points plus a mitered side unit vector per point: at a bend the side vectors
+## of the two segments are averaged (and stretched by 1/cos, capped) so the ribbon and its parapets
+## meet with no wedge gap on the outside and no overlap cutting across the road on the inside.
+static func _deck_path(dk: Array) -> Dictionary:
+	var hw := float(dk[1]) * 0.5
+	var src: Array = dk[2]
+	var pts: Array = []
+	for i in range(0, src.size() - 2, 3):
+		var q := Vector3(float(src[i]), float(src[i + 1]), float(src[i + 2]))
+		if pts.is_empty() or Vector2(q.x - pts[pts.size() - 1].x, q.z - pts[pts.size() - 1].z).length_squared() > 0.0025:
+			pts.append(q)
+	var n := pts.size()
+	if n < 2:
+		return {"hw": hw, "pts": pts, "side": []}
+	var seg: Array = []
+	for i in n - 1:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var d := Vector3(b.x - a.x, 0.0, b.z - a.z).normalized()
+		seg.append(Vector3(-d.z, 0.0, d.x))
+	var out: Array = []
+	for i in n:
+		if i == 0:
+			out.append(seg[0])
+		elif i == n - 1:
+			out.append(seg[n - 2])
+		else:
+			var s: Vector3 = (seg[i - 1] + seg[i])
+			if s.length_squared() < 0.0004:
+				out.append(seg[i])
+			else:
+				s = s.normalized()
+				out.append(s / maxf(s.dot(seg[i]), 0.5))
+	return {"hw": hw, "pts": pts, "side": out}
 
 func _decks(j: Dictionary) -> void:
 	var decks: Array = j["data"].get("decks", [])
@@ -812,33 +863,77 @@ func _decks(j: Dictionary) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for dk in decks:
-		var hw := float(dk[1]) * 0.5
-		var p: Array = dk[2]
-		var since := DECK_PIER_STEP * 0.5
-		for i in range(1, p.size() / 3):
-			var a := Vector3(p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1])
-			var b := Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])
-			var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
-			var L := d.length()
-			if L < 0.05:
+		var path := _deck_path(dk)
+		var pts: Array = path["pts"]
+		var sides: Array = path["side"]
+		var hw: float = path["hw"]
+		var m := pts.size()
+		if m < 2:
+			continue
+		# vertex rings: top = asphalt edge, wall = parapet top at the road edge, out = parapet top at
+		# the outer face, bot = outer bottom (ground / slab underside)
+		var top_l: Array = []
+		var top_r: Array = []
+		var wall_l: Array = []
+		var wall_r: Array = []
+		var out_l: Array = []
+		var out_r: Array = []
+		var bot_l: Array = []
+		var bot_r: Array = []
+		for i in m:
+			var p: Vector3 = pts[i]
+			var o: Vector3 = sides[i]
+			var ty := p.y + DECK_TOP_LIFT
+			var py := p.y + deck_parapet(p.y)
+			var by := deck_bottom(p.y)
+			top_l.append(Vector3(p.x + o.x * hw, ty, p.z + o.z * hw))
+			top_r.append(Vector3(p.x - o.x * hw, ty, p.z - o.z * hw))
+			wall_l.append(Vector3(p.x + o.x * hw, py, p.z + o.z * hw))
+			wall_r.append(Vector3(p.x - o.x * hw, py, p.z - o.z * hw))
+			out_l.append(Vector3(p.x + o.x * (hw + DECK_THICK), py, p.z + o.z * (hw + DECK_THICK)))
+			out_r.append(Vector3(p.x - o.x * (hw + DECK_THICK), py, p.z - o.z * (hw + DECK_THICK)))
+			bot_l.append(Vector3(p.x + o.x * (hw + DECK_THICK), by, p.z + o.z * (hw + DECK_THICK)))
+			bot_r.append(Vector3(p.x - o.x * (hw + DECK_THICK), by, p.z - o.z * (hw + DECK_THICK)))
+			deck_top = maxf(deck_top, p.y)
+		for i in m - 1:
+			var sdir: Vector3 = sides[i] if sides[i].length_squared() < 4.0 else sides[i].normalized()
+			MeshKit.quad(st, top_l[i], top_r[i], top_r[i + 1], top_l[i + 1], Vector3.UP, DECK_TOP_COL)
+			MeshKit.quad(st, bot_l[i], bot_r[i], bot_r[i + 1], bot_l[i + 1], Vector3.DOWN, DECK_CONC)
+			for k: float in [1.0, -1.0]:
+				var ti: Vector3 = top_l[i] if k > 0.0 else top_r[i]
+				var tj: Vector3 = top_l[i + 1] if k > 0.0 else top_r[i + 1]
+				var wi: Vector3 = wall_l[i] if k > 0.0 else wall_r[i]
+				var wj: Vector3 = wall_l[i + 1] if k > 0.0 else wall_r[i + 1]
+				var oi: Vector3 = out_l[i] if k > 0.0 else out_r[i]
+				var oj: Vector3 = out_l[i + 1] if k > 0.0 else out_r[i + 1]
+				var bi: Vector3 = bot_l[i] if k > 0.0 else bot_r[i]
+				var bj: Vector3 = bot_l[i + 1] if k > 0.0 else bot_r[i + 1]
+				var sgn := sdir * k
+				MeshKit.quad(st, ti, tj, wj, wi, -sgn, DECK_CONC)    # inner face of the parapet
+				MeshKit.quad(st, bi, bj, oj, oi, sgn, DECK_CONC)     # outer face, down to the ground on a low ramp
+				MeshKit.quad(st, wi, wj, oj, oi, Vector3.UP, DECK_CONC)   # parapet cap
+		for e in [0, m - 1]:
+			var j2: int = 1 if e == 0 else m - 2
+			var d := Vector3(pts[j2].x - pts[e].x, 0.0, pts[j2].z - pts[e].z).normalized()
+			var outward := -d if e == 0 else d
+			MeshKit.quad(st, bot_l[e], bot_r[e], out_r[e], out_l[e], outward, DECK_CONC)
+		# piers under the real (slab) part of the deck, every DECK_PIER_STEP from the middle of the path
+		var acc := 0.0
+		var next_p := DECK_PIER_STEP * 0.5
+		for i in m - 1:
+			var a: Vector3 = pts[i]
+			var b: Vector3 = pts[i + 1]
+			var seg_len := Vector2(b.x - a.x, b.z - a.z).length()
+			if seg_len < 0.01:
 				continue
-			var s := Vector3(-d.z, 0.0, d.x) / L * hw
-			var up := Vector3(0, 0.06, 0)
-			var dn := Vector3(0, -DECK_SLAB, 0)
-			MeshKit.quad(st, a - s + up, b - s + up, b + s + up, a + s + up, Vector3.UP, DECK_TOP_COL)
-			MeshKit.quad(st, a - s + dn, b - s + dn, b + s + dn, a + s + dn, Vector3.DOWN, DECK_CONC)
-			for k: float in [-1.0, 1.0]:
-				var e := s * k
-				var e2 := s * k * ((hw + 0.3) / hw)
-				var wall := Vector3(0, DECK_WALL, 0)
-				MeshKit.quad(st, a + e2 + dn, b + e2 + dn, b + e2 + wall, a + e2 + wall, e, DECK_CONC)   # outer face
-				MeshKit.quad(st, a + e + up, b + e + up, b + e + wall, a + e + wall, -e, DECK_CONC)       # inner face
-				MeshKit.quad(st, a + e + wall, b + e + wall, b + e2 + wall, a + e2 + wall, Vector3.UP, DECK_CONC)
-			since += L
-			deck_top = maxf(deck_top, maxf(a.y, b.y))
-			if since >= DECK_PIER_STEP and b.y > 3.0:
-				since = 0.0
-				MeshKit.box(st, Vector3(b.x - 0.7, 0.0, b.z - 0.7), Vector3(b.x + 0.7, b.y - DECK_SLAB, b.z + 0.7), DECK_CONC)
+			while next_p <= acc + seg_len:
+				var t := (next_p - acc) / seg_len
+				var c := a.lerp(b, t)
+				var under := deck_bottom(c.y)
+				if under > 2.0:
+					MeshKit.box(st, Vector3(c.x - 0.8, 0.0, c.z - 0.8), Vector3(c.x + 0.8, under + 0.02, c.z + 0.8), DECK_CONC)
+				next_p += DECK_PIER_STEP
+			acc += seg_len
 		decks_built += 1
 	_deck_add(j["file"], _deck_cells(decks))   # roads stage 4b
 	_deck_walls(j, decks)   # roads stage 4f
@@ -892,28 +987,29 @@ func _tunnel_signs(j: Dictionary) -> void:
 static var deck_walls_built := 0   # smoke
 
 func _deck_walls(j: Dictionary, decks: Array) -> void:
-	# one trimesh shape a tile (its own BVH) instead of a box per segment: 2304 boxes in run 475's view
+	# one trimesh shape a tile (its own BVH) instead of a box per segment: 2304 boxes in run 475's view.
+	# Same mitred side points as the parapet mesh, so the wall matches what the player sees.
 	var faces := PackedVector3Array()
 	for dk in decks:
-		var hw := float(dk[1]) * 0.5
-		var p: Array = dk[2]
-		for i in range(1, p.size() / 3):
-			var a := Vector3(p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1])
-			var b := Vector3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])
+		var path := _deck_path(dk)
+		var pts: Array = path["pts"]
+		var sides: Array = path["side"]
+		var hw: float = path["hw"]
+		var m := pts.size()
+		for i in m - 1:
+			var a: Vector3 = pts[i]
+			var b: Vector3 = pts[i + 1]
 			if minf(a.y, b.y) < 1.5:
 				continue
-			var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
-			var L := d.length()
-			if L < 0.5:
-				continue
-			var s := Vector3(-d.z, 0.0, d.x) / L * (hw + 0.15)
-			var dn := Vector3(0, -1.0, 0)
-			var up := Vector3(0, 1.4, 0)
-			for k: float in [-1.0, 1.0]:
-				var a0 := a + s * k + dn
-				var b0 := b + s * k + dn
-				var a1 := a + s * k + up
-				var b1 := b + s * k + up
+			var oa: Vector3 = sides[i] * (hw + 0.15)
+			var ob: Vector3 = sides[i + 1] * (hw + 0.15)
+			var ha := maxf(deck_parapet(a.y), 1.2)
+			var hb := maxf(deck_parapet(b.y), 1.2)
+			for k: float in [1.0, -1.0]:
+				var a0 := Vector3(a.x + oa.x * k, a.y, a.z + oa.z * k)
+				var b0 := Vector3(b.x + ob.x * k, b.y, b.z + ob.z * k)
+				var a1 := Vector3(a0.x, a.y + ha, a0.z)
+				var b1 := Vector3(b0.x, b.y + hb, b0.z)
 				faces.append_array(PackedVector3Array([a0, b0, b1, a0, b1, a1]))
 				deck_walls_built += 1
 	if faces.is_empty():
@@ -2100,6 +2196,31 @@ static func map_twin(mi: MeshInstance3D, c: Color) -> MeshInstance3D:
 	mi.get_parent().add_child(tw)   # mi must already have its parent
 	return tw
 
+## Camera transform of the tile bake: straight down over the centre of tile rect `r` (x0,z0,x1,z1),
+## 640 m across, east (+X) right and north (-Z) up - the same axes as Minimap.tile_uv.
+static func bake_xf(r: Array) -> Transform3D:
+	return Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3((float(r[0]) + float(r[2])) * 0.5, 500.0, (float(r[1]) + float(r[3])) * 0.5))
+
+## The bake camera. Physics interpolation MUST be OFF: the bake hops the camera from tile to tile
+## every frame, and with the project's physics_interpolation on the renderer draws the camera between
+## the previous and the new physics tick - tiles baked shifted and the Azadi square copied across
+## neighbouring tiles (owner's full map screenshot, 12-30). reset_physics_interpolation() is called
+## again after every move, for a build with the mode set elsewhere.
+static func new_bake_cam() -> Camera3D:
+	var cam := Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 640.0
+	cam.near = 1.0
+	cam.far = 1000.0
+	cam.cull_mask = MAP_LAYER
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CLEAR_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.WHITE
+	cam.environment = env
+	return cam
+
 ## Each finished tile is rendered once from straight above (orthographic, map layer only) into a
 ## BAKE_PX texture; the minimap and the full map draw these. No bakes on the headless test runner.
 func _bake_step() -> void:
@@ -2115,17 +2236,7 @@ func _bake_step() -> void:
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_bake_vp.msaa_3d = Viewport.MSAA_DISABLED
 		_bake_vp.positional_shadow_atlas_size = 0
-		_bake_cam = Camera3D.new()
-		_bake_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-		_bake_cam.size = 640.0
-		_bake_cam.near = 1.0
-		_bake_cam.far = 1000.0
-		_bake_cam.cull_mask = MAP_LAYER
-		var env := Environment.new()
-		env.background_mode = Environment.BG_CLEAR_COLOR
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		env.ambient_light_color = Color.WHITE
-		_bake_cam.environment = env
+		_bake_cam = new_bake_cam()
 		_bake_vp.add_child(_bake_cam)
 		add_child(_bake_vp)
 	if _bake_file == "":
@@ -2134,7 +2245,8 @@ func _bake_step() -> void:
 			_bake_file = ""
 			return
 		var r: Array = _tile_rect(_bake_file)
-		_bake_cam.global_transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3((r[0] + r[2]) * 0.5, 500.0, (r[1] + r[3]) * 0.5))
+		_bake_cam.global_transform = bake_xf(r)
+		_bake_cam.reset_physics_interpolation()
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_bake_wait = 2
 		return
