@@ -1158,11 +1158,10 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		# Review handling: a lower centre of mass and anti-roll bars (TIP_MARGIN 1.55 -> 1.8) and the
 		# sliding tyres load the body far less (TIP_OVER 0.15 -> 0.05), so a full-lock turn at 60 or 120
 		# km/h no longer rolls an Iranian car; a handbrake turn at speed (the rear lets go) still can.
-		var over_k := TIP_OVER_HB if handbrake and not hb_slide else TIP_OVER
+		var over_k := TIP_OVER_HB if handbrake else TIP_OVER   # a fast handbrake turn can still roll a cheap car (smoke ROLLOVER)
 		_tip_check(got_lat + maxf(want_lat - got_lat, 0.0) * over_k, turn, hd, delta)
 	if hb_slide:
-		# the locked rear lets go: the body comes round past the grip limit (after the tipping check,
-		# so a handbrake slide does not roll the car)
+		# the locked rear lets go: the body comes round past the grip limit
 		turn *= HB_SPIN
 	# 10bg: the yaw rate itself is eased too, so the body follows the wheels without a jerk
 	yaw_rate = lerpf(yaw_rate, turn * signf(speed if absf(speed) > 0.01 else 1.0), clampf(delta * YAW_EASE, 0.0, 1.0))

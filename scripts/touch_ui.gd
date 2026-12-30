@@ -324,6 +324,8 @@ func set_drive_mode(v: bool) -> void:
 	buttons["sprint"].visible = not v
 	if joy_draw:
 		joy_draw.queue_redraw()
+	if specs.has("car"):
+		_apply_layout()
 
 ## F3: the «شلیک» button is off the HUD (a courier game on Bazaar); the same button shows only as the
 ## camera («دوربین») while a photo job wants a picture. Main sets this from Main.SHOOT_BUTTON.
@@ -1051,6 +1053,7 @@ func _in_stick_zone(p: Vector2) -> bool:
 	return p.x < w * 0.45
 
 ## Lay the buttons out again: size from the settings, and in left-handed mode the drive buttons swap sides.
+const CAR_IN_DRIVE := Vector2(-300, -265)
 func _apply_layout() -> void:
 	for id in specs:
 		var sp: Array = specs[id]
@@ -1060,12 +1063,16 @@ func _apply_layout() -> void:
 			p.anchor_left = 1.0; p.anchor_right = 1.0; p.anchor_top = 0.0; p.anchor_bottom = 0.0
 			p.offset_left = -88 - 80 * k; p.offset_right = -20 - 80 * k; p.offset_top = 20; p.offset_bottom = 88
 			continue
-		if id == "car":   # Phase 10h: get in / out at the top right, under the gear
+		# owner's layout (12-30): in the car the door button sits above the brake pedal and the tools fold
+		# takes its old place at the top right, under the gear; on foot «سوار شو» stays there
+		if id == "tools" or (id == "car" and not drive_mode):   # Phase 10h: top right, under the gear
 			var cs: float = sp[1] * btn_scale
 			p.anchor_left = 1.0; p.anchor_right = 1.0; p.anchor_top = 0.0; p.anchor_bottom = 0.0
 			p.offset_left = -54 - cs * 0.5; p.offset_right = -54 + cs * 0.5
 			p.offset_top = 104; p.offset_bottom = 104 + cs
 			continue
+		if id == "car":
+			sp = [CAR_IN_DRIVE, sp[1], false, 0.0]
 		var off: Vector2 = sp[0]
 		var size: float = sp[1] * btn_scale
 		var left: bool = sp[2]
