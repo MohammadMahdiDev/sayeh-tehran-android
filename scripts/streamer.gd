@@ -954,6 +954,22 @@ static func _deck_cells(decks: Array) -> Dictionary:
 					cells[k] = arr
 	return cells
 
+## Roads (2026-12-30, ROADBLOCK: a parked car's box on the east mouth's connector lane at (273, -19)):
+## no car is parked within MOUTH_NO_PARK of an Azadi mouth end, where the real roads merge into the mouth.
+const MOUTH_NO_PARK := 60.0
+static var _mouth_ends: Array = []
+
+static func near_mouth(q: Vector3, r: float) -> bool:
+	if _mouth_ends.is_empty():
+		for deg in Geo.AVENUES:
+			var a := deg_to_rad(float(deg))
+			var dir := Vector3(cos(a), 0, -sin(a))
+			_mouth_ends.append(Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * Geo.AVENUE_LEN)
+	for e: Vector3 in _mouth_ends:
+		if Vector2(q.x - e.x, q.z - e.z).length_squared() < r * r:
+			return true
+	return false
+
 ## Roads stage 4e: true when a deck higher than 2 m passes over q (within its half width + 4 m).
 static func under_deck(q: Vector3) -> bool:
 	var k := Vector2i(floori(q.x / DECK_CELL), floori(q.z / DECK_CELL))
@@ -1302,7 +1318,7 @@ func _furniture_plan(j: Dictionary) -> bool:
 							if rng.randf() < 0.5:
 								continue
 							var q: Vector3 = p + d * 6.0 + side * (hw - 1.05) * sgn
-							if _crossing(j, q, -1, d) or _on_road(rgrid, q, ri, 1.2):
+							if _crossing(j, q, -1, d) or _on_road(rgrid, q, ri, 1.2) or near_mouth(q, MOUTH_NO_PARK):
 								continue
 							var key := Vector2i(floori(q.x / FURN_CELL), floori(q.z / FURN_CELL))
 							if not cells.has(key):
