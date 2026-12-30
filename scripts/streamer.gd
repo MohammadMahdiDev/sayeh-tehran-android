@@ -979,7 +979,13 @@ const DECK_TOP_COL := Color(0.26, 0.26, 0.27)
 const DECK_CONC := Color(0.70, 0.68, 0.64)
 static var decks_built := 0   # smoke
 static var deck_top := 0.0    # smoke: highest deck point built
+static var deck_top_segs := 0  # smoke: textured asphalt top quads built (12-30)
+static var piers_built := 0   # smoke
+static var piers_moved := 0   # smoke: shifted sideways to stay off a ground road
+static var piers_skipped := 0  # smoke: left out (no clear spot beside a ground road)
+static var piers_on_road := 0  # smoke: piers standing on road asphalt (must be 0)
 static var _deck_mat: Material
+static var _tile_roads_cache := {}
 
 ## Height of the underside of a deck whose top is at `y`: the ground on a low ramp (solid embankment,
 ## nothing floating and no slab poking under the road), the 1 m slab from 5 m up (on piers).
@@ -1027,14 +1033,128 @@ static func _deck_path(dk: Array) -> Dictionary:
 				out.append(s / maxf(s.dot(seg[i]), 0.5))
 	return {"hw": hw, "pts": pts, "side": out}
 
-func _decks(j: Dictionary) -> void:
+## 12-30 (owner's screenshot: giant bridge piers in the middle of a driving lane): the ground roads of a
+## neighbour tile file as [ax, az, bx, bz, half width] floats (cached): a deck mesh can reach past its
+## own tile edge, so its piers must be checked against the neighbouring tiles' roads too.
+static func _tile_road_segs(file: String) -> PackedFloat32Array:
+	if _tile_roads_cache.has(file):
+		return _tile_roads_cache[file]
+	var out := PackedFloat32Array()
+	if FileAccess.file_exists(DIR + file):
+		var data = JSON.parse_string(FileAccess.open(DIR + file, FileAccess.READ).get_as_text())
+		if data is Dictionary:
+			for r in data.get("roads", []):
+				var hw := float(r[1]) * 0.5
+				var pts: Array = r[2]
+				for k in range(1, pts.size() / 2):
+					out.append_array(PackedFloat32Array([float(pts[k * 2 - 2]), float(pts[k * 2 - 1]), float(pts[k * 2]), float(pts[k * 2 + 1]), hw]))
+	_tile_roads_cache[file] = out
+	return out
+
+## True when a pier of half width `half` at p (plus 0.25 m clearance) touches the asphalt of any ground
+## road of the tile grid or of the extra neighbour-road list.
+static func _pier_hits(j: Dictionary, extra: PackedFloat32Array, p: Vector3, half: float) -> bool:
+	var q := Vector2(p.x, p.z)
+	var r := half + 0.25
+	var grid: Dictionary = j.get("grid", {})
+	if not grid.is_empty():
+		var k := Vector2i(floori(q.x / JGRID), floori(q.y / JGRID))
+		if grid.has(k):
+			var segs: PackedFloat32Array = j["segs"]
+			for si in (grid[k] as PackedInt32Array):
+				var o := si * 6
+				var a := Vector2(segs[o], segs[o + 1])
+				var ab := Vector2(segs[o + 2], segs[o + 3]) - a
+				var L2 := ab.length_squared()
+				if L2 < 0.01:
+					continue
+				var t := clampf((q - a).dot(ab) / L2, 0.0, 1.0)
+				if q.distance_to(a + ab * t) < segs[o + 4] + r:
+					return true
+	for o in range(0, extra.size(), 5):
+		var a2 := Vector2(extra[o], extra[o + 1])
+		var ab2 := Vector2(extra[o + 2], extra[o + 3]) - a2
+		var L22 := ab2.length_squared()
+		if L22 < 0.01:
+			continue
+		var t2 := clampf((q - a2).dot(ab2) / L22, 0.0, 1.0)
+		if q.distance_to(a2 + ab2 * t2) < extra[o + 4] + r:
+			return true
+	return false
+
+## Oriented box in the ground plane: centre c, unit axes ux/uz, half extents hx/hz, from y0 to y1.
+static func _obox(st: SurfaceTool, c: Vector3, ux: Vector3, uz: Vector3, hx: float, hz: float, y0: float, y1: float, col: Color) -> void:
+	var a0 := Vector3(c.x - ux.x * hx - uz.x * hz, y1, c.z - ux.z * hx - uz.z * hz)
+	var b0 := Vector3(c.x + ux.x * hx - uz.x * hz, y1, c.z + ux.z * hx - uz.z * hz)
+	var c0 := Vector3(c.x + ux.x * hx + uz.x * hz, y1, c.z + ux.z * hx + uz.z * hz)
+	var d0 := Vector3(c.x - ux.x * hx + uz.x * hz, y1, c.z - ux.z * hx + uz.z * hz)
+	var a1 := Vector3(a0.x, y0, a0.z)
+	var b1 := Vector3(b0.x, y0, b0.z)
+	var c1 := Vector3(c0.x, y0, c0.z)
+	var d1 := Vector3(d0.x, y0, d0.z)
+	MeshKit.quad(st, a0, b0, c0, d0, Vector3.UP, col)
+	MeshKit.quad(st, a1, b1, c1, d1, Vector3.DOWN, col)
+	MeshKit.quad(st, a1, b1, b0, a0, -uz, col)
+	MeshKit.quad(st, c1, d1, d0, c0, uz, col)
+	MeshKit.quad(st, b1, c1, c0, b0, ux, col)
+	MeshKit.quad(st, d1, a1, a0, d0, -ux, col)
+
+## Two triangles of the deck's asphalt top: flat UP normal (no twisted smooth normals across bends),
+## vertex colour ASPHALT_TONE (same as the ground roads) and continuous UVs (u across, v along / 4).
+static func _deck_top_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
+	for tri: Array in [[a, b, c, ua, ub, uc], [a, c, d, ua, uc, ud]]:
+		var p0: Vector3 = tri[0]
+		var p1: Vector3 = tri[1]
+		var p2: Vector3 = tri[2]
+		var t0: Vector2 = tri[3]
+		var t1: Vector2 = tri[4]
+		var t2: Vector2 = tri[5]
+		if (p1 - p0).cross(p2 - p0).y < 0.0:
+			var tp := p1
+			p1 = p2
+			p2 = tp
+			var tt := t1
+			t1 = t2
+			t2 = tt
+		for k in 3:
+			st.set_normal(Vector3.UP)
+			st.set_color(ASPHALT_TONE)
+			st.set_uv(t0 if k == 0 else (t1 if k == 1 else t2))
+			st.add_vertex(p0 if k == 0 else (p1 if k == 1 else p2))
+
+static func _decks(j: Dictionary) -> void:
 	var decks: Array = j["data"].get("decks", [])
 	if decks.is_empty():
 		return
 	if _deck_mat == null:
 		_deck_mat = MeshKit.material(0.85)
+	if _road_mat == null:
+		_road_mat = MeshKit.ground_mat("muse_asphalt", 4.0, 0.9)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top_st := SurfaceTool.new()
+	top_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# ground roads of the neighbour tiles, for piers near the tile edge (a deck mesh may cross it)
+	var extra := PackedFloat32Array()
+	var parts := String(j.get("file", "")).trim_prefix("t_").trim_suffix(".json").split("_")
+	if parts.size() == 2:
+		var tx := int(parts[0]) * 640.0
+		var tz := int(parts[1]) * 640.0
+		var near_edge := false
+		for dk in decks:
+			var pp: Array = dk[2]
+			for i in range(0, pp.size(), 3):
+				var px := float(pp[i])
+				var pz := float(pp[i + 2])
+				if px - tx < 180.0 or tx + 640.0 - px < 180.0 or pz - tz < 180.0 or tz + 640.0 - pz < 180.0:
+					near_edge = true
+					break
+			if near_edge:
+				break
+		if near_edge:
+			for nf in _neighbour_files(String(j["file"])):
+				extra.append_array(_tile_road_segs(nf))
 	for dk in decks:
 		var path := _deck_path(dk)
 		var pts: Array = path["pts"]
@@ -1068,9 +1188,22 @@ func _decks(j: Dictionary) -> void:
 			bot_l.append(Vector3(p.x + o.x * (hw + DECK_THICK), by, p.z + o.z * (hw + DECK_THICK)))
 			bot_r.append(Vector3(p.x - o.x * (hw + DECK_THICK), by, p.z - o.z * (hw + DECK_THICK)))
 			deck_top = maxf(deck_top, p.y)
+		# arc length along the deck for the top texture UVs (continuous across segments)
+		var ring_v: Array = []
+		var acc_v := 0.0
+		for i in m:
+			ring_v.append(acc_v)
+			if i < m - 1:
+				acc_v += Vector2(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z).length()
 		for i in m - 1:
 			var sdir: Vector3 = sides[i] if sides[i].length_squared() < 4.0 else sides[i].normalized()
-			MeshKit.quad(st, top_l[i], top_r[i], top_r[i + 1], top_l[i + 1], Vector3.UP, DECK_TOP_COL)
+			# 12-30 (owner's screenshot: the deck top was a flat untextured grey-brown): the same textured
+			# asphalt as the ground roads (world-XZ ground shader + continuous UVs), flat UP normals
+			var v0: float = float(ring_v[i]) / 4.0
+			var v1: float = float(ring_v[i + 1]) / 4.0
+			var u1 := (2.0 * hw) / 4.0
+			_deck_top_quad(top_st, top_l[i], top_r[i], top_r[i + 1], top_l[i + 1], Vector2(0.0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(0.0, v1))
+			deck_top_segs += 1
 			MeshKit.quad(st, bot_l[i], bot_r[i], bot_r[i + 1], bot_l[i + 1], Vector3.DOWN, DECK_CONC)
 			for k: float in [1.0, -1.0]:
 				var ti: Vector3 = top_l[i] if k > 0.0 else top_r[i]
@@ -1099,17 +1232,65 @@ func _decks(j: Dictionary) -> void:
 			var seg_len := Vector2(b.x - a.x, b.z - a.z).length()
 			if seg_len < 0.01:
 				continue
+			var sdir: Vector3 = sides[i] if sides[i].length_squared() < 4.0 else sides[i].normalized()
+			sdir = sdir.normalized()
+			var dirv := Vector3((b.x - a.x) / seg_len, 0.0, (b.z - a.z) / seg_len)
 			while next_p <= acc + seg_len:
 				var t := (next_p - acc) / seg_len
 				var c := a.lerp(b, t)
 				var under := deck_bottom(c.y)
 				if under > 2.0:
-					MeshKit.box(st, Vector3(c.x - 0.8, 0.0, c.z - 0.8), Vector3(c.x + 0.8, under + 0.02, c.z + 0.8), DECK_CONC)
+					# 12-30 (owner's screenshot: piers standing in an active driving lane): a pier never stands
+					# on ground road asphalt. A clear centre gets the plain column; otherwise a portal frame:
+					# two slim columns on the nearest clear ground each side (sidewalk or median) and a cap
+					# beam across under the slab; if no clear spot exists the station is left out
+					var placed := false
+					if not _pier_hits(j, extra, c, 0.8):
+						MeshKit.box(st, Vector3(c.x - 0.8, 0.0, c.z - 0.8), Vector3(c.x + 0.8, under + 0.02, c.z + 0.8), DECK_CONC)
+						piers_built += 1
+						placed = true
+					else:
+						var off_p := -1.0
+						var off_n := -1.0
+						var off := hw + 0.3
+						while off <= hw + 12.0 and (off_p < 0.0 or off_n < 0.0):
+							if off_p < 0.0 and not _pier_hits(j, extra, Vector3(c.x + sdir.x * off, c.y, c.z + sdir.z * off), 0.35):
+								off_p = off
+							if off_n < 0.0 and not _pier_hits(j, extra, Vector3(c.x - sdir.x * off, c.y, c.z - sdir.z * off), 0.35):
+								off_n = off
+							off += 0.5
+						if off_p >= 0.0 or off_n >= 0.0:
+							var beam_hi := off_p if off_p >= 0.0 else 0.0
+							var beam_lo := off_n if off_n >= 0.0 else 0.0
+							if off_p >= 0.0:
+								var cp2 := Vector3(c.x + sdir.x * off_p, 0.0, c.z + sdir.z * off_p)
+								MeshKit.box(st, Vector3(cp2.x - 0.35, 0.0, cp2.z - 0.35), Vector3(cp2.x + 0.35, under - 0.68, cp2.z + 0.35), DECK_CONC)
+							if off_n >= 0.0:
+								var cn2 := Vector3(c.x - sdir.x * off_n, 0.0, c.z - sdir.z * off_n)
+								MeshKit.box(st, Vector3(cn2.x - 0.35, 0.0, cn2.z - 0.35), Vector3(cn2.x + 0.35, under - 0.68, cn2.z + 0.35), DECK_CONC)
+							var bhalf := (beam_hi + beam_lo) * 0.5 + 0.35
+							var bc := Vector3(c.x + sdir.x * ((beam_hi - beam_lo) * 0.5), c.y, c.z + sdir.z * ((beam_hi - beam_lo) * 0.5))
+							_obox(st, bc, dirv, sdir, 0.45, bhalf, under - 0.7, under + 0.02, DECK_CONC)
+							piers_built += 1
+							piers_moved += 1
+							placed = true
+					if not placed:
+						piers_skipped += 1
 				next_p += DECK_PIER_STEP
 			acc += seg_len
 		decks_built += 1
 	_deck_add(j["file"], _deck_cells(decks))   # roads stage 4b
 	_deck_walls(j, decks)   # roads stage 4f
+	# the textured asphalt top of the decks (same shared material as the ground roads; one extra draw
+	# call per tile that has decks; no shadow)
+	var top_mesh := top_st.commit()
+	if top_mesh.get_surface_count() > 0:
+		top_mesh.surface_set_material(0, _road_mat)
+		var top_mi := MeshInstance3D.new()
+		top_mi.name = "DecksTop"
+		top_mi.mesh = top_mesh
+		top_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(j["node"] as Node3D).add_child(top_mi)
 	var mi := MeshKit.mesh_instance(st, _deck_mat)
 	mi.name = "Decks"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1159,7 +1340,7 @@ func _tunnel_signs(j: Dictionary) -> void:
 ## per side per segment in one trimesh a tile, layer 1; traffic detects nothing itself, a car below passes under them).
 static var deck_walls_built := 0   # smoke
 
-func _deck_walls(j: Dictionary, decks: Array) -> void:
+static func _deck_walls(j: Dictionary, decks: Array) -> void:
 	# one trimesh shape a tile (its own BVH) instead of a box per segment: 2304 boxes in run 475's view.
 	# Same mitred side points as the parapet mesh, so the wall matches what the player sees.
 	var faces := PackedVector3Array()
@@ -1349,6 +1530,43 @@ static func deck_y(p: Vector3, fwd: Vector3, cur_y: float) -> float:
 			if on and y > best:
 				best = y
 	return best
+
+## Roads 12-30: height of the deck under p (like deck_y) and how much width is left inside its parapet
+## (hw - distance to the deck centreline); [-1.0, 0.0] when p is not on a deck. For walking and getting
+## out of a car on a bridge deck.
+static func deck_y_clear(p: Vector3, fwd: Vector3, cur_y: float) -> Array:
+	var k := Vector2i(floori(p.x / DECK_CELL), floori(p.z / DECK_CELL))
+	if not deck_any.has(k):
+		return [-1.0, 0.0]
+	var best := -1.0
+	var clear := 0.0
+	for f in deck_segs:
+		var cells: Dictionary = deck_segs[f]
+		if not cells.has(k):
+			continue
+		var a: PackedFloat32Array = cells[k]
+		for i in range(0, a.size(), 7):
+			var dx := a[i + 3] - a[i]
+			var dz := a[i + 5] - a[i + 2]
+			var l2 := dx * dx + dz * dz
+			if l2 < 0.0025:
+				continue
+			var t := clampf(((p.x - a[i]) * dx + (p.z - a[i + 2]) * dz) / l2, 0.0, 1.0)
+			var ex := p.x - (a[i] + dx * t)
+			var ez := p.z - (a[i + 2] + dz * t)
+			var d := sqrt(ex * ex + ez * ez)
+			if d > a[i + 6]:
+				continue
+			var y := lerpf(a[i + 1], a[i + 4], t)
+			var on := false
+			if cur_y > 0.3:
+				on = absf(y - cur_y) < 1.5
+			else:
+				on = y < 0.8 and absf((dx * fwd.x + dz * fwd.z) / sqrt(l2)) > 0.6
+			if on and y > best:
+				best = y
+				clear = a[i + 6] - d
+	return [best, clear]
 
 ## One 80 m paint cell a step, each drawn to PAINT_RANGE.
 func _commit_paint(j: Dictionary) -> bool:

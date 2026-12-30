@@ -96,6 +96,120 @@ static func build(root: Node3D) -> void:
 	_buildings(root)
 	_trees(root)
 	_lamps(root)
+	_ped_overpasses(root)
+
+## 12-30: lightweight pedestrian overpasses («پل هوایی عابر پیاده») over three wide Azadi avenues:
+## a 3 m concrete walkway across the 30 m avenue on two piers standing on the sidewalks 2.5 m outside
+## the driving lanes, steel railings, and a stair flight at each end on the sidewalk (17.2..19 m from
+## the centreline). One merged vertex-coloured mesh (one draw call, no shadow, ~200 triangles), no
+## collision, no lane blocked. The centre sits between two median trees (51 m from the ring).
+static var overpass_count := 0
+static var overpass_piers := 0
+static var overpass_lanes_blocked := 0
+static var overpass_tris := 0
+const OVERPASS_DEGS := [2.0, 95.0, 181.0]
+const OVERPASS_ALONG := 51.0
+const OVERPASS_H := 5.5
+const OVERPASS_W := 3.0
+
+## Oriented box in the ground plane: centre c, unit axes ux/uz, half extents hx/hz, from y0 to y1.
+static func _obox(st: SurfaceTool, c: Vector3, ux: Vector3, uz: Vector3, hx: float, hz: float, y0: float, y1: float, col: Color) -> void:
+	var p := func(x: float, z: float, y: float) -> Vector3:
+		return Vector3(c.x + ux.x * x + uz.x * z, y, c.z + ux.z * x + uz.z * z)
+	var a0: Vector3 = p.call(-hx, -hz, y1)
+	var b0: Vector3 = p.call(hx, -hz, y1)
+	var c0: Vector3 = p.call(hx, hz, y1)
+	var d0: Vector3 = p.call(-hx, hz, y1)
+	var a1: Vector3 = p.call(-hx, -hz, y0)
+	var b1: Vector3 = p.call(hx, -hz, y0)
+	var c1: Vector3 = p.call(hx, hz, y0)
+	var d1: Vector3 = p.call(-hx, hz, y0)
+	MeshKit.quad(st, a0, b0, c0, d0, Vector3.UP, col)
+	MeshKit.quad(st, a1, b1, c1, d1, Vector3.DOWN, col)
+	MeshKit.quad(st, a1, b1, b0, a0, -uz, col)
+	MeshKit.quad(st, c1, d1, d0, c0, uz, col)
+	MeshKit.quad(st, b1, c1, c0, b0, ux, col)
+	MeshKit.quad(st, d1, a1, a0, d0, -ux, col)
+
+## Sloped slab along ux from u_a (height ya) to u_b (height yb), across uz v0..v1, thickness `thick`.
+static func _oslab(st: SurfaceTool, c: Vector3, ux: Vector3, uz: Vector3, u_a: float, u_b: float, ya: float, yb: float, v0: float, v1: float, thick: float, col: Color) -> void:
+	var pt := func(u: float, v: float, y: float) -> Vector3:
+		return Vector3(c.x + ux.x * u + uz.x * v, y, c.z + ux.z * u + uz.z * v)
+	var t0: Vector3 = pt.call(u_a, v0, ya)
+	var t1: Vector3 = pt.call(u_b, v0, yb)
+	var t2: Vector3 = pt.call(u_b, v1, yb)
+	var t3: Vector3 = pt.call(u_a, v1, ya)
+	var dn := Vector3(0.0, thick, 0.0)
+	MeshKit.quad(st, t0, t1, t2, t3, Vector3.UP, col)
+	MeshKit.quad(st, t0 - dn, t1 - dn, t2 - dn, t3 - dn, Vector3.DOWN, col)
+	MeshKit.quad(st, t1, t0, t0 - dn, t1 - dn, -uz, col)
+	MeshKit.quad(st, t3, t2, t2 - dn, t3 - dn, uz, col)
+	MeshKit.quad(st, t0, t3, t3 - dn, t0 - dn, -ux, col)
+	MeshKit.quad(st, t2, t1, t1 - dn, t2 - dn, ux, col)
+
+static func _ped_overpasses(root: Node3D) -> void:
+	overpass_count = 0
+	overpass_piers = 0
+	overpass_lanes_blocked = 0
+	overpass_tris = 0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := Geo.AVENUE_W * 0.5
+	var slab := 0.3
+	var span := hw + 4.0        # walkway end 19 m from the centreline (sidewalk is 15..21 m)
+	var h1 := OVERPASS_H + slab
+	var ua := OVERPASS_W * 0.5
+	var pier_v := hw + 2.5      # 17.5 m from the centreline: 2.5 m outside the driving lanes
+	var stair_v0 := hw + 2.2
+	var stair_v1 := hw + 4.0
+	var stair_len := 10.0
+	var conc := Color(0.72, 0.70, 0.66)
+	var steel := Color(0.52, 0.56, 0.60)
+	var step_col := Color(0.62, 0.60, 0.57)
+	for deg: float in OVERPASS_DEGS:
+		var a := deg_to_rad(deg)
+		var dir := Vector3(cos(a), 0.0, -sin(a))
+		var perp := Vector3(-dir.z, 0.0, dir.x)
+		var c := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * OVERPASS_ALONG
+		c.y = 0.0
+		# walkway slab across the avenue
+		_obox(st, c, dir, perp, ua, span, OVERPASS_H, h1, conc)
+		# steel railings on both long edges of the walkway (+ posts)
+		for s: float in [-1.0, 1.0]:
+			_obox(st, c, dir, perp, 0.06, span, h1 + 0.95, h1 + 1.05, steel)
+			for k: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+				_obox(st, c + dir * (s * (ua - 0.06)) + perp * (k * span), dir, perp, 0.05, 0.05, h1, h1 + 0.95, steel)
+		# two piers on the sidewalks, outside the carriageway
+		for s: float in [-1.0, 1.0]:
+			_obox(st, c + perp * (s * pier_v), dir, perp, 0.35, 0.35, 0.0, OVERPASS_H, conc)
+			overpass_piers += 1
+			if pier_v - 0.35 < hw + 0.5:
+				overpass_lanes_blocked += 1
+		# one stair flight at each end on the sidewalk, running along the avenue down from the walkway
+		for s: float in [-1.0, 1.0]:
+			var v0: float = s * stair_v0
+			var v1: float = s * stair_v1
+			if v0 > v1:
+				var tv := v0
+				v0 = v1
+				v1 = tv
+			_oslab(st, c, dir, perp, ua, ua + stair_len, h1, 0.05, v0, v1, 0.25, step_col)
+			var ve: float = s * stair_v1
+			_oslab(st, c, dir, perp, ua, ua + stair_len, h1 + 0.95, 0.95, ve - 0.05, ve + 0.05, 0.08, steel)
+			if stair_v0 < hw + 0.5:
+				overpass_lanes_blocked += 1
+		overpass_count += 1
+	var mesh := st.commit()
+	if mesh.get_surface_count() > 0:
+		var arr := mesh.surface_get_arrays(0)
+		if not arr.is_empty() and arr[Mesh.ARRAY_VERTEX] != null:
+			overpass_tris = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+		var mi := MeshInstance3D.new()
+		mi.name = "PedOverpasses"
+		mi.mesh = mesh
+		mi.material_override = MeshKit.material(0.8)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
 
 ## Invisible kerb walls (0.5 m high, cars only): the park edge, the outer sidewalk of the ring
 ## (open at the avenue mouths), both sidewalks of every avenue and its planted median.

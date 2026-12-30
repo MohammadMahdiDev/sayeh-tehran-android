@@ -22,6 +22,7 @@ const GRAVITY := 20.0
 const SPRINT := 7.6      # v9.4: held sprint button (GTA style), the run clip played faster
 const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 1.2 m high, 0.7 s in the air)
 var _jump_req := false
+var _deck_stand := false   # 12-30: on foot on a bridge deck (standing on Streamer's deck surface)
 var air_w := 0.0         # tuck pose in the air (knees up), made from the sit pose
 
 ## 12-30 (owner: «پرش باید جوری باشه ک اگه نیاز به دست داشته باشه دستش رو بگیره و بره بالا»): jumping into
@@ -40,7 +41,7 @@ var mantles := 0            # smoke: climbs completed
 
 ## v9.4 jump button: only on foot, on the ground and not getting in or out of a car.
 func jump() -> void:
-	if car == null and busy <= 0.0 and not talking and is_on_floor():
+	if car == null and busy <= 0.0 and not talking and (is_on_floor() or _deck_stand):
 		_jump_req = true
 
 func setup(p_ui: TouchUI) -> void:
@@ -164,16 +165,28 @@ func _physics_process_timed(delta: float) -> void:
 		_hv = horiz
 		velocity.x = horiz.x
 		velocity.z = horiz.z
-		if is_on_floor():
+		# 12-30: on a bridge deck (no collision top) stand on Streamer's deck surface, not the ground below
+		var dtop0 := _deck_floor_y(global_position)
+		var deck_ground := dtop0 >= 0.0 and global_position.y <= dtop0 + 0.12 and global_position.y >= dtop0 - 0.8 and velocity.y <= 0.1
+		if is_on_floor() or deck_ground:
 			velocity.y = JUMP_V if _jump_req else 0.0
 		else:
 			velocity.y -= GRAVITY * delta
 		_jump_req = false
 		move_and_slide()
-		if not is_on_floor() and _try_mantle():
+		if not is_on_floor():
+			var dt1 := _deck_floor_y(global_position)
+			if dt1 >= 0.0 and velocity.y <= 0.0 and global_position.y <= dt1 + 0.2 and global_position.y >= dt1 - 1.0:
+				global_position.y = dt1
+				velocity.y = 0.0
+				deck_ground = true
+			else:
+				deck_ground = false
+		_deck_stand = deck_ground and not is_on_floor()
+		if not is_on_floor() and not _deck_stand and _try_mantle():
 			_mantle_step(0.0)
 			return
-		var grounded := is_on_floor()
+		var grounded := is_on_floor() or _deck_stand
 		# Azadi plaza podium (0.8 m, |x|<34, |z|<44 around the tower): walk on its top, not through it
 		# (phone test: the player sank to the waist there). Tower base sits at the origin.
 		if absf(global_position.x) < 34.0 and absf(global_position.z) < 44.0 and global_position.y < 0.8:
@@ -199,7 +212,7 @@ func _physics_process_timed(delta: float) -> void:
 		body.animate(delta, anim, aim_timer > 0.0)
 		# Footsteps (v8, owner's pack v2): quiet, one per stride (longer strides when running), asphalt
 		# or grass under the feet, a random variant and a slight pitch jitter. One pooled player.
-		if v > 0.1 and is_on_floor():
+		if v > 0.1 and (is_on_floor() or _deck_stand):
 			step_t -= delta * v
 			if step_t <= 0.0:
 				step_t = 0.55 + 0.25 * v
@@ -512,6 +525,10 @@ func _door(c: Car, side: String) -> Dictionary:
 
 ## Whether a standing person fits at the car-frame point `local` (same query as stepping out).
 func _free_at(c: Car, local: Vector3) -> bool:
+	return _free_at_y(c, local, 0.0)
+
+## Same test standing on a floor at height `base_y` (0 on the ground, the deck top on a bridge).
+func _free_at_y(c: Car, local: Vector3, base_y: float) -> bool:
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsShapeQueryParameters3D.new()
 	var sh := CapsuleShape3D.new()
@@ -520,16 +537,34 @@ func _free_at(c: Car, local: Vector3) -> bool:
 	q.shape = sh
 	q.collision_mask = 1 | 2
 	q.exclude = [c.get_rid(), get_rid()]
-	var p := c.global_transform * local
-	p.y = 0.0
-	q.transform = Transform3D(Basis.IDENTITY, p + Vector3(0, 0.95, 0))
+	var p := c.global_transform * Vector3(local.x, 0.0, local.z)
+	q.transform = Transform3D(Basis.IDENTITY, Vector3(p.x, base_y, p.z) + Vector3(0, 0.95, 0))
 	return space.intersect_shape(q, 1).is_empty()
 
-## The door to use: the driver's unless a wall or another car blocks its opening.
+## 12-30 (owner: «رو پل نمیشه پیاده شد»): a car on a bridge deck has y from Streamer.deck_y (> 0).
+static func car_on_deck(c: Car) -> bool:
+	return c.global_position.y > 0.05
+
+## True when `local` (car frame) lies on the deck the car is on, at least 0.45 m inside the parapet
+## (the player's capsule radius plus the wall), and a standing capsule fits there.
+func _deck_spot_ok(c: Car, local: Vector3, fwd: Vector3) -> bool:
+	var p := c.global_transform * Vector3(local.x, 0.0, local.z)
+	var info := Streamer.deck_y_clear(p, fwd, c.global_position.y)
+	if info[0] < 0.0 or float(info[1]) < 0.45:
+		return false
+	return _free_at_y(c, local, float(info[0]) + Streamer.DECK_TOP_LIFT)
+
+## The door to use: the driver's unless a wall or another car blocks its opening. On a bridge deck also
+## clear of the parapets (a side tight against the parapet falls through to the other side).
 func door_side(c: Car) -> String:
+	var on_deck := car_on_deck(c)
+	var fwd := -c.global_transform.basis.z
 	for side in ["L", "R"]:
 		var d := _door(c, side)
-		if _free_at(c, d["stand"]) and _free_at(c, d["wait"]):
+		if on_deck:
+			if _deck_spot_ok(c, d["stand"], fwd) and _deck_spot_ok(c, d["wait"], fwd):
+				return side
+		elif _free_at(c, d["stand"]) and _free_at(c, d["wait"]):
 			return side
 	return "L"
 
@@ -638,7 +673,7 @@ func enter(c: Car, instant := false) -> void:
 		{"k": "slide", "t": ENTER_SILL if side == "L" else ENTER_SILL + 0.25, "a": mid, "b": d["seat"], "yaw0": half_yaw, "yaw1": cy, "sink": sink},
 		{"k": "door", "t": ENTER_CLOSE, "open": 0.0},
 	])
-	_tr = {"car": c, "kind": "in", "side": side, "i": 0, "t": 0.0, "door": 0.0}
+	_tr = {"car": c, "kind": "in", "side": side, "i": 0, "t": 0.0, "door": 0.0, "gy": c.global_position.y}
 	if OS.has_environment("SAYEH_DEBUG"):
 		print("ENTER PLAN ", c.model, " side ", side, " from ", p0, " path ", pts)
 	busy = 1.0
@@ -752,6 +787,16 @@ func leave(instant := false) -> void:
 	# door's swing while it shuts, and the seated pose is cleared and his feet snapped to the ground.
 	var side := door_side(c)
 	var d := _door(c, side)
+	var fwd := -c.global_transform.basis.z
+	if car_on_deck(c) and not (_deck_spot_ok(c, d["stand"], fwd) and _deck_spot_ok(c, d["wait"], fwd)):
+		# 12-30: both doors tight against the parapets: step out behind or in front on the deck
+		# (no door swing needed at the edge); never leave the player stuck inside the car
+		global_position = out
+		busy = 0.0
+		_tr = {}
+		_steps = []
+		_free_from(c)
+		return
 	var cy := c.global_rotation.y
 	var out_yaw := cy + (PI * 0.5 if side == "L" else -PI * 0.5)
 	var sink := _hip_height() - float(d["seat_h"])
@@ -790,14 +835,36 @@ func _free_from(c: Car) -> void:
 	CarModels.set_door(c.visual, "R", 0.0)
 
 ## Height of the ground (static world, layer 1) under `p`, or `fallback` when nothing is found.
+## 12-30: a bridge deck has no collision top, so on a deck the surface is the deck's asphalt top.
 func _ground_y(p: Vector3, c: Car, fallback: float) -> float:
-	if not is_inside_tree():
-		return fallback
-	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, 3.0, 0))
-	q.collision_mask = 1
-	q.exclude = [get_rid()] if c == null else [get_rid(), c.get_rid()]
-	var r := get_world_3d().direct_space_state.intersect_ray(q)
-	return fallback if r.is_empty() else (r["position"] as Vector3).y
+	var gy := fallback
+	if is_inside_tree():
+		var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, 3.0, 0))
+		q.collision_mask = 1
+		q.exclude = [get_rid()] if c == null else [get_rid(), c.get_rid()]
+		var r := get_world_3d().direct_space_state.intersect_ray(q)
+		if not r.is_empty():
+			gy = (r["position"] as Vector3).y
+	if not Streamer.deck_any.is_empty():
+		var cur := p.y
+		if c != null:
+			cur = maxf(cur, c.global_position.y)
+		if cur > 0.3 or (c != null and car_on_deck(c)):
+			var fwd := -c.global_transform.basis.z if c != null else Vector3.ZERO
+			var dy := Streamer.deck_y(p, fwd, cur)
+			if dy >= 0.0:
+				var top := dy + Streamer.DECK_TOP_LIFT
+				if top >= gy - 0.2 and absf(top - cur) < 2.0:
+					return top
+	return gy
+
+## 12-30: top of the bridge deck under p (deck y + its asphalt lift) when the deck is at p's height, else -1.
+func _deck_floor_y(p: Vector3) -> float:
+	if Streamer.deck_any.is_empty():
+		return -1.0
+	var fwd := Basis(Vector3.UP, yaw) * Vector3(0.0, 0.0, -1.0)
+	var y := Streamer.deck_y(p, fwd, p.y)
+	return -1.0 if y < 0.0 else y + Streamer.DECK_TOP_LIFT
 
 ## Phase 10am (smoke): how far the lower foot is above the ground and whether the seated pose is gone.
 func feet_report() -> Dictionary:
@@ -863,7 +930,7 @@ func _transition(delta: float) -> void:
 			var at: Vector3 = st["at"]
 			var sx := signf(at.x)
 			global_position = cx * (at + Vector3(-sx * 0.12 * w, 0.0, 0.0))
-			global_position.y = 0.0
+			global_position.y = cx.origin.y
 		"rise":
 			# Phase 10am: out of the seat and through the opening in one move: the hips come up from
 			# seat height to standing, the thighs drop, the head ducks under the frame at the sill
@@ -885,7 +952,7 @@ func _transition(delta: float) -> void:
 			var a4: Vector3 = st["a"]
 			var b4: Vector3 = st["b"]
 			global_position = cx * a4.lerp(b4, s)
-			global_position.y = 0.0   # as the walk before it and the slide after it on the way in
+			global_position.y = cx.origin.y   # same height as the walk before and the slide after (deck or ground)
 			body.sit_w = s
 			body.position.y = -float(st["sink"]) * s
 			body.rotation.y = lerp_angle(float(st["yaw0"]), float(st["yaw1"]), s)
@@ -897,7 +964,7 @@ func _transition(delta: float) -> void:
 			var sx2 := signf(a2.x if absf(a2.x) > absf(b2.x) else b2.x)
 			var off := Vector3(-sx2 * 0.12, 0.0, 0.0) if absf(a2.x) > c.half_w else Vector3.ZERO
 			global_position = cx * (a2 + off).lerp(b2, s)
-			global_position.y = 0.0
+			global_position.y = cx.origin.y
 			body.sit_w = 1.0
 			body.position.y = -float(st["sink"])
 			body.rotation.y = lerp_angle(float(st["yaw0"]), float(st["yaw1"]), s)
@@ -926,8 +993,11 @@ func _transition(delta: float) -> void:
 
 ## A free spot beside the car to step out to: driver's side, then passenger side, behind, in front.
 ## (Stepping out blindly 1.6 m to the left could put Arash inside the next car, head through its roof.)
+## 12-30: on a bridge deck the spot stays inside the parapets and stands on the deck's asphalt top.
 func _exit_spot(c: Car) -> Vector3:
 	var b := c.global_transform.basis
+	var on_deck := car_on_deck(c)
+	var fwd := -b.z
 	var tries := [-b.x * (c.half_w + 0.7), b.x * (c.half_w + 0.7), b.z * (c.half_l + 0.8), -b.z * (c.half_l + 0.8)]
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsShapeQueryParameters3D.new()
@@ -937,12 +1007,29 @@ func _exit_spot(c: Car) -> Vector3:
 	q.shape = sh
 	q.collision_mask = 1 | 2
 	q.exclude = [c.get_rid(), get_rid()]
+	var best_deck := Vector3.INF
+	var best_clear := -1.0
 	for o: Vector3 in tries:
 		var p := c.global_position + o
+		if on_deck:
+			var info := Streamer.deck_y_clear(p, fwd, c.global_position.y)
+			if info[0] >= 0.0:
+				var top: float = float(info[0]) + Streamer.DECK_TOP_LIFT
+				var clear: float = float(info[1])
+				if clear > best_clear:
+					best_clear = clear
+					best_deck = Vector3(p.x, top, p.z)
+				if clear >= 0.42:
+					q.transform = Transform3D(Basis.IDENTITY, Vector3(p.x, top, p.z) + Vector3(0, 0.95, 0))
+					if space.intersect_shape(q, 1).is_empty():
+						return Vector3(p.x, top, p.z)
+			continue
 		p.y = 0.0
 		q.transform = Transform3D(Basis.IDENTITY, p + Vector3(0, 0.95, 0))
 		if space.intersect_shape(q, 1).is_empty():
 			return p
+	if on_deck and best_clear >= 0.0:
+		return best_deck
 	var f: Vector3 = c.global_position + tries[0]
 	f.y = 0.0
 	return f

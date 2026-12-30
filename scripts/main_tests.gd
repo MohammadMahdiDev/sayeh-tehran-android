@@ -2024,7 +2024,7 @@ func _road_detail_test() -> String:
 	var gr_err := _guardrail_test()
 	if gr_err != "":
 		return gr_err
-	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
+	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d piers=%d moved=%d skipped=%d on_road=%d top_segs=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built, Streamer.piers_built, Streamer.piers_moved, Streamer.piers_skipped, Streamer.piers_on_road, Streamer.deck_top_segs])
 	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
 	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
 	var dp := Streamer._deck_path([0, 8.0, [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 0.0, 10.0]])
@@ -3003,6 +3003,13 @@ func _smoke() -> void:
 		print("SMOKE FAIL: eram wheel")
 		get_tree().quit(1)
 		return
+	# 12-30 (owner's screenshots): Tara red taillights + brake, deck asphalt top / pier clearance / car exit
+	# on a bridge deck with a dead engine, and the pedestrian overpasses
+	var r1230_err := _roads_1230_test()
+	if r1230_err != "":
+		print("SMOKE FAIL: " + r1230_err)
+		get_tree().quit(1)
+		return
 	# 12-30: memory snapshot + the 20 s play trace (user://play_trace.txt) for the next phone run
 	_mem_t = 0.0
 	_mem_trace(0.0)
@@ -3261,6 +3268,155 @@ func _f3_rules_test() -> String:
 	print("SMOKE F3RULES shoot_hidden=%s photo=%s curve=%s old_save_xp=%s round_trip=%s gain=%s restored=%s recover_alias=%s level_now=%d xp_now=%d" % [shoot_ok, photo, curve_ok, old_ok, rt, gain, back, alias_ok, Progress.level(), Progress.xp])
 	if not (shoot_ok and curve_ok and old_ok and rt and gain and back and alias_ok):
 		return "f3 rules (shoot button, xp level, recover alias)"
+	return ""
+
+## 12-30: owner's three screenshots + the trapped-in-a-dead-car report + pedestrian overpasses.
+## 1) Tara's taillight material is rich solid red and the brake patch is a brighter red, shown on braking
+## 2) the bridge deck top is the textured asphalt material with flat UP normals and continuous UVs
+## 3) a pier never stands on ground road asphalt (skipped / shifted), pins piers_on_road = 0
+## 4) a dead car on a bridge deck lets the player out onto the deck top beside the car (on_deck, not trapped)
+## 5) the three avenue pedestrian overpasses stand clear of the driving lanes (lanes_blocked = 0)
+func _roads_1230_test() -> String:
+	# ---- 1) Tara tail lamps
+	var tc := Car.new()
+	add_child(tc)
+	tc.setup("tara", Color(0.95, 0.95, 0.95), false)
+	tc.mode = Car.Mode.PARKED
+	var tail_col := Color.BLACK
+	var tail_red := false
+	var body := tc.visual.find_child("Body", true, false) as MeshInstance3D
+	if body != null and body.mesh != null:
+		for s in body.mesh.get_surface_count():
+			var m := body.mesh.surface_get_material(s)
+			if m == null or not m.resource_name.begins_with("car_flat_lamp"):
+				continue
+			var a := body.mesh.surface_get_arrays(s)
+			if a[Mesh.ARRAY_COLOR] == null or a[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var cols: PackedColorArray = a[Mesh.ARRAY_COLOR]
+			var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			if cols.is_empty() or vs.is_empty():
+				continue
+			var cz := 0.0
+			for v in vs:
+				cz += v.z
+			cz /= float(vs.size())
+			if cz > 0.0:   # rear half (+Z is the rear; front is -Z)
+				tail_col = cols[0]
+				tail_red = cols[0].r > 0.5 and cols[0].g < 0.12 and cols[0].b < 0.12
+	var bcol := Color.BLACK
+	if tc._brake_lamps != null and tc._brake_lamps.mesh != null:
+		var ba := tc._brake_lamps.mesh.surface_get_arrays(0)
+		if ba[Mesh.ARRAY_COLOR] != null and (ba[Mesh.ARRAY_COLOR] as PackedColorArray).size() > 0:
+			bcol = (ba[Mesh.ARRAY_COLOR] as PackedColorArray)[0]
+	tc.speed = 10.0
+	tc._thr = -1.0
+	tc._prev_speed = 10.0
+	tc._brake_hold = 0.0
+	tc._reverse_lamps()
+	var brake_lit: bool = tc._brake_lamps != null and tc._brake_lamps.visible
+	var brighter: bool = bcol.r >= 0.95 and bcol.g <= 0.1 and bcol.r > tail_col.r and (bcol.r + bcol.g + bcol.b) > (tail_col.r + tail_col.g + tail_col.b)
+	var tail_ok: bool = tail_red and brake_lit and brighter
+	print("SMOKE TARATAIL tail=%s brake=%s brake_lit=%s brighter=%s ok=%s" % [tail_col, bcol, brake_lit, brighter, tail_ok])
+	remove_child(tc)
+	tc.queue_free()
+	if not tail_ok:
+		return "tara tail: red=%s tail=%s brake=%s lit=%s brighter=%s" % [tail_red, tail_col, bcol, brake_lit, brighter]
+	# ---- 2) + 3) synthetic 60 m deck at 6 m with a crossing road (x=5030) and a parallel road (z=5002)
+	var node := Node3D.new()
+	add_child(node)
+	var segs := PackedFloat32Array([5030.0, 4940.0, 5030.0, 5056.0, 5.0, 0.0, 4940.0, 5002.0, 5060.0, 5002.0, 2.0, 1.0])
+	var grid := {}
+	var add_seg := func(si: int, x0: float, x1: float, z0: float, z1: float, hw: float) -> void:
+		for gx in range(floori((x0 - hw) / Streamer.JGRID), floori((x1 + hw) / Streamer.JGRID) + 1):
+			for gz in range(floori((z0 - hw) / Streamer.JGRID), floori((z1 + hw) / Streamer.JGRID) + 1):
+				var k := Vector2i(gx, gz)
+				if not grid.has(k):
+					grid[k] = PackedInt32Array()
+				var arr: PackedInt32Array = grid[k]
+				arr.append(si)
+				grid[k] = arr
+	add_seg.call(0, 5030.0, 5030.0, 4940.0, 5056.0, 5.0)
+	add_seg.call(1, 4940.0, 5060.0, 5002.0, 5002.0, 2.0)
+	var deck_pts := [5000.0, 6.0, 5000.0, 5030.0, 6.0, 5000.0, 5060.0, 6.0, 5000.0]
+	var j := {"file": "_test_deck", "node": node, "data": {"decks": [[0, 10.0, deck_pts]], "signs": []}, "segs": segs, "grid": grid}
+	var pb0 := Streamer.piers_built
+	var pm0 := Streamer.piers_moved
+	var ps0 := Streamer.piers_skipped
+	var ts0 := Streamer.deck_top_segs
+	Streamer._decks(j)
+	var top := node.get_node_or_null("DecksTop") as MeshInstance3D
+	var mat_ok := false
+	var uv_ok := false
+	var nrm_ok := false
+	if top != null and top.mesh != null and top.mesh.get_surface_count() == 1:
+		mat_ok = top.mesh.surface_get_material(0) == Streamer._road_mat and Streamer._road_mat is ShaderMaterial \
+			and (Streamer._road_mat as ShaderMaterial).shader != null and (Streamer._road_mat as ShaderMaterial).shader.resource_path.ends_with("ground.gdshader")
+		var ta := top.mesh.surface_get_arrays(0)
+		var vs: PackedVector3Array = ta[Mesh.ARRAY_VERTEX]
+		var ns: PackedVector3Array = ta[Mesh.ARRAY_NORMAL]
+		var uvs: PackedVector2Array = ta[Mesh.ARRAY_TEX_UV]
+		if vs.size() > 0 and uvs.size() == vs.size() and ns.size() == vs.size():
+			nrm_ok = true
+			for n in ns:
+				if n.y < 0.999:
+					nrm_ok = false
+					break
+			var max_v := 0.0
+			var min_v := 1e9
+			for u in uvs:
+				max_v = maxf(max_v, u.y)
+				min_v = minf(min_v, u.y)
+			uv_ok = absf(min_v) < 0.001 and absf(max_v - 15.0) < 0.01
+	var deck_top_ok: bool = top != null and mat_ok and nrm_ok and uv_ok and (Streamer.deck_top_segs - ts0) >= 2
+	print("SMOKE DECKASPHALT mesh=%s mat=%s normals_up=%s uv=%s ok=%s" % [top != null, mat_ok, nrm_ok, uv_ok, deck_top_ok])
+	var pier_ok: bool = Streamer.piers_on_road == 0 and (Streamer.piers_moved - pm0) >= 1 and (Streamer.piers_built - pb0) >= 2
+	print("SMOKE PIERCLEAR built=%d moved=%d skipped=%d on_road=%d ok=%s" % [Streamer.piers_built - pb0, Streamer.piers_moved - pm0, Streamer.piers_skipped - ps0, Streamer.piers_on_road, pier_ok])
+	# ---- 4) dead car on the synthetic deck: the player can get out onto the deck top
+	var save_pos := player.global_position
+	var save_yaw := player.yaw
+	if player.car != null:
+		player.leave(true)
+		player.busy = 0.0
+	var ec := Car.new()
+	add_child(ec)
+	ec.setup("tara", Color(0.9, 0.9, 0.9), false)
+	ec.global_transform = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(5030.0, 6.0, 5000.0))
+	ec.mode = Car.Mode.PLAYER
+	ec.health = 0.0
+	var dead_ok: bool = ec.engine_off
+	player.enter(ec, true)
+	player.busy = 0.0
+	player.leave()
+	var k := 0
+	while player.busy > 0.0 and k < 400:
+		player._transition(1.0 / 60.0)
+		k += 1
+	var trapped: bool = player.car != null or player.busy > 0.0
+	var ppos := player.global_position
+	var dinfo := Streamer.deck_y_clear(ppos, Vector3.ZERO, 6.0)
+	var on_deck: bool = dinfo[0] >= 0.0 and absf(ppos.y - (float(dinfo[0]) + Streamer.DECK_TOP_LIFT)) < 0.05
+	var in_bounds: bool = dinfo[0] >= 0.0 and float(dinfo[1]) >= 0.25
+	var exit_ok: bool = dead_ok and not trapped and on_deck and in_bounds
+	print("SMOKE DECKEXIT engine_off=%s trapped=%s on_deck=%s clear=%.2f y=%.2f ok=%s" % [dead_ok, trapped, on_deck, float(dinfo[1]), ppos.y, exit_ok])
+	remove_child(ec)
+	ec.queue_free()
+	Streamer._deck_add("_test_deck", {})
+	remove_child(node)
+	node.queue_free()
+	player.global_position = save_pos
+	player.yaw = save_yaw
+	# ---- 5) pedestrian overpasses (built by City.build)
+	var op_ok: bool = City.overpass_count >= 3 and City.overpass_lanes_blocked == 0 and City.overpass_piers >= 6 and City.overpass_tris > 0
+	print("SMOKE OVERPASS count=%d piers=%d lanes_blocked=%d tris=%d ok=%s" % [City.overpass_count, City.overpass_piers, City.overpass_lanes_blocked, City.overpass_tris, op_ok])
+	if not deck_top_ok:
+		return "deck asphalt top: mesh=%s mat=%s normals=%s uv=%s" % [top != null, mat_ok, nrm_ok, uv_ok]
+	if not pier_ok:
+		return "pier clearance: on_road=%d skipped=%d moved=%d" % [Streamer.piers_on_road, Streamer.piers_skipped - ps0, Streamer.piers_moved - pm0]
+	if not exit_ok:
+		return "deck exit: dead=%s trapped=%s on_deck=%s clear=%.2f" % [dead_ok, trapped, on_deck, float(dinfo[1])]
+	if not op_ok:
+		return "overpass: count=%d lanes_blocked=%d piers=%d tris=%d" % [City.overpass_count, City.overpass_lanes_blocked, City.overpass_piers, City.overpass_tris]
 	return ""
 
 ## F2: no car shows a light on its roof (it read as a police beacon): every built car model's head, tail

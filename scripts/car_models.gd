@@ -628,6 +628,21 @@ static func _flat_key(b: StandardMaterial3D) -> String:
 		kind = "gloss"
 	return "%s|%d" % [kind, b.cull_mode]
 
+## 12-30: Tara's taillight: plain opaque red with emission on, so _flat_key maps it to the shared
+## unshaded "lamp" finish with this red as the vertex colour (rich red by day and night).
+const TAIL_RED := Color(0.66, 0.015, 0.012)
+static var _tail_mat: StandardMaterial3D
+static func _tara_tail() -> StandardMaterial3D:
+	if _tail_mat == null:
+		_tail_mat = StandardMaterial3D.new()
+		_tail_mat.resource_name = "car_flat_lamp_tail"
+		_tail_mat.albedo_color = TAIL_RED
+		_tail_mat.emission_enabled = true
+		_tail_mat.emission = TAIL_RED
+		_tail_mat.emission_energy_multiplier = 1.0
+		_tail_mat.roughness = 0.4
+	return _tail_mat
+
 static func _flat_colour(b: StandardMaterial3D) -> Color:
 	if _flat_key(b).begins_with("lamp"):
 		var e := b.emission * b.emission_energy_multiplier
@@ -949,6 +964,11 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 				for key in m["paint"]:
 					if mat.resource_name.contains(key) and mat is BaseMaterial3D:
 						mi.set_surface_override_material(s, _paint_mat(mat, body_col, m.get("two_sided", false)))
+				# 12-30 (owner's screenshot: the white Tara had solid WHITE tail lamps): the Tara GLB's
+				# "taillight" material is a plain white swatch. Draw it rich solid red (an unshaded lamp
+				# finish), and Car's full-red brake patch over it lights up when braking.
+				if model == "tara" and mat.resource_name.to_lower().contains("tail"):
+					mi.set_surface_override_material(s, _tara_tail())
 		if hide:
 			mi.visible = false
 			continue
