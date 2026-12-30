@@ -250,9 +250,8 @@ func _ready() -> void:
 	_add_button("pause", "توقف", Vector2.ZERO, 68, true)
 	_add_button("radio", "رادیو", Vector2(-430, -250), 84)
 	# v9.4 on foot, GTA style: jump above the fire button's left, sprint held under the thumb
-	_add_button("jump", "پرش", Vector2(-270, -250), 92)
+	_add_button("jump", "پرش", Vector2(-330, -115), 92)   # owner 12-30: the runner button is the jump
 	_add_button("sprint", "دویدن", Vector2(-120, -130), 130)   # owner's layout: the big button under the thumb
-	_add_button("dash", "تند", Vector2(-330, -115), 92)   # owner's layout: the runner, faster than sprint
 	_add_button("double_tip", "دو برابر\nانعام", Vector2(-150, -430), 96)   # H10 (b): only while Store is on
 	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
 	buttons["tskip"].visible = false
@@ -323,7 +322,6 @@ func set_drive_mode(v: bool) -> void:
 	buttons["fire"].visible = not v and fire_allowed
 	buttons["jump"].visible = not v
 	buttons["sprint"].visible = not v
-	buttons["dash"].visible = not v
 	if joy_draw:
 		joy_draw.queue_redraw()
 	if specs.has("car"):
@@ -629,7 +627,7 @@ static func _round_rect(verts: PackedVector2Array, cols: PackedColorArray, r: Re
 
 ## Phase 10g (task 4, part 1): every round button but the mission ones (fire, action) is an icon drawn
 ## in this one mesh, our own simple shapes (nothing copied): no label, so fewer HUD draw calls.
-const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "dash", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
+const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
 const GOLD := Color(0.74, 0.62, 0.40)   # the minimap's matte gold rim (Minimap.C_GOLD)
 const ICON_TINT := {"steer_l": Color(1, 1, 1, 0.55), "steer_r": Color(1, 1, 1, 0.55),
 	"gas": Color(0.35, 0.95, 0.55, 0.75), "brake": Color(1.0, 0.38, 0.32, 0.75), "hbrake": Color(1.0, 0.55, 0.30, 0.8), "horn": Color(1.0, 0.85, 0.35, 0.7),
@@ -734,11 +732,6 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 			_tri(verts, cols, c + Vector2(-s * 0.12, -s * 0.07), c + Vector2(s * 0.10, s * 0.22), c + Vector2(-s * 0.12, s * 0.07), col)
 			_quad(verts, cols, Rect2(c + Vector2(s * 0.17, -s * 0.12), Vector2(s * 0.05, s * 0.24)), Color(col.r, col.g, col.b, col.a * 0.7))
 			_quad(verts, cols, Rect2(c + Vector2(s * 0.27, -s * 0.18), Vector2(s * 0.05, s * 0.36)), Color(col.r, col.g, col.b, col.a * 0.45))
-		"jump":
-			# an arrow up over a short ground bar
-			_tri(verts, cols, c + Vector2(0, -s * 0.30), c + Vector2(-s * 0.20, -s * 0.06), c + Vector2(s * 0.20, -s * 0.06), col)
-			_quad(verts, cols, Rect2(c + Vector2(-s * 0.06, -s * 0.07), Vector2(s * 0.12, s * 0.22)), col)
-			_quad(verts, cols, Rect2(c + Vector2(-s * 0.24, s * 0.22), Vector2(s * 0.48, s * 0.05)), Color(col.r, col.g, col.b, col.a * 0.6))
 		"sprint":
 			# owner's layout (12-30): three bold gold chevrons pointing right, fading back
 			for k in 3:
@@ -752,7 +745,8 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 				_tri(verts, cols, top, tip - Vector2(t * 1.6, 0), top - Vector2(t * 1.6, 0), a)
 				_tri(verts, cols, tip, bot, bot - Vector2(t * 1.6, 0), a)
 				_tri(verts, cols, tip, bot - Vector2(t * 1.6, 0), tip - Vector2(t * 1.6, 0), a)
-		"dash":
+		"jump":
+			# owner 12-30: the jump button shows a running figure leaning forward (our own shape)
 			# a running figure leaning forward: head, body, arms and legs as bars (our own shape)
 			_disc(verts, cols, c + Vector2(s * 0.08, -s * 0.24), s * 0.06, col, 10)
 			_bar(verts, cols, c + Vector2(s * 0.04, -s * 0.15), c + Vector2(-s * 0.04, s * 0.04), s * 0.045, col)

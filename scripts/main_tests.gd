@@ -338,6 +338,20 @@ func _crash_test() -> String:
 	print("SMOKE CRASH hit_frame_ms=%.1f other_v=%.1f max=%.1f time_scale=%.2f" % [hit_ms, tgt_v, Car.KNOCK_MAX, Engine.time_scale])
 	if crashes[0] < 3.0:
 		return "crash test: no impact registered"
+	# owner 12-30: 20 crashes back to back on the same car stay cheap: pooled emitters, capped particles,
+	# the engine still runs, and the hit-stop has let go
+	var made0: int = CarFx.created
+	var t_burst := Time.get_ticks_usec()
+	var worst_hit_ms := 0.0
+	for k in 20:
+		var th := Time.get_ticks_usec()
+		tgt.take_hit(14.0, tgt.global_position + Vector3(0.8, 0.6, -1.8).rotated(Vector3.UP, tgt.global_rotation.y))
+		worst_hit_ms = maxf(worst_hit_ms, (Time.get_ticks_usec() - th) / 1000.0)
+	var burst_ms := (Time.get_ticks_usec() - t_burst) / 1000.0
+	print("SMOKE CRASHFX hits=20 total_ms=%.1f worst_hit_ms=%.2f emitters_made=%d (pool %d per kind) live_particles=%d health=%.0f dead=%s lamp_broken=%d" % [burst_ms, worst_hit_ms, CarFx.created - made0, CarFx.POOL, CarFx.live_particles(), tgt.health, tgt.dead, tgt.lamp_broken])
+	if tgt.dead or CarFx.created > CarFx.POOL * 3 or CarFx.live_particles() > CarFx.POOL * 66:
+		return "crash fx: dead=%s emitters=%d particles=%d" % [tgt.dead, CarFx.created, CarFx.live_particles()]
+	tgt.repair()
 	print("SMOKE CRASHFLING own_knock=%.1f shoved=%.1f m (owner: a car flew 65 m)" % [own_v, moved])
 	if own_v > Car.KNOCK_MAX + 0.01 or moved > 15.0:
 		return "crash test: fling (own knock %.1f m/s, shoved %.1f m)" % [own_v, moved]

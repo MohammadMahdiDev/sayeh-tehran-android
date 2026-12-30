@@ -279,7 +279,11 @@ var _hits: Array = []    # last four hits for the paint shader: Vector4(model-sp
 var cracked := 0         # windscreen triangles cracked (stage 2)
 var lamp_broken := 0     # headlight triangles broken (stage 2)
 
-const STAGE_HEALTH := [92.0, 60.0, 30.0, 8.0]
+const STAGE_HEALTH := [92.0, 60.0, 30.0, 14.0]
+const MEDIUM_HIT := 7.0    # m/s closing: under this a light tap, from here a medium hit
+const HEAVY_HIT := 12.0    # from here a heavy crash (hit-stop, view kick, glass)
+const CRASH_FLOOR := 6.0   # health a crash can leave at worst: the engine still runs
+var last_hit_dir := Vector3.ZERO   # owner 12-30: direction of the last push, for the camera
 static var _paint_shader: Shader
 
 var dead: bool:
@@ -295,8 +299,10 @@ func take_hit(closing: float, at := Vector3.INF) -> void:
 	set_physics_process(true)   # Phase 10ab: wake a sleeping parked car (jolt)
 	if closing < 4.0:
 		return
-	var loss := minf(0.35 * pow(closing - 3.0, 2.0), 60.0)
-	var floor_h := 31.0 if closing < 7.0 else 0.0
+	var loss := minf(0.25 * pow(closing - 3.0, 2.0), 45.0)
+	# owner 12-30 ("three crashes and the engine dies"): crashes never kill the engine any more. A car
+	# can be wrecked down to CRASH_FLOOR (dark smoke, weak engine, bent wheel) but it still runs.
+	var floor_h := 31.0 if closing < MEDIUM_HIT else CRASH_FLOOR
 	var was_dead := dead
 	health = maxf(minf(health, maxf(health - loss, floor_h)), 0.0)
 	if at == Vector3.INF:
@@ -304,10 +310,21 @@ func take_hit(closing: float, at := Vector3.INF) -> void:
 	var mi := visual.get_node_or_null("Body") as MeshInstance3D
 	var local := visual.global_transform.affine_inverse() * at
 	# Phase 9f: spring jolt, sparks and (on a hard hit) glass
+	# owner 12-30: weight transfer by tier and by where the hit lands (nose dive on a front hit, squat
+	# on a rear hit, lean on a side hit), stronger on a heavy hit but capped so it never bounces
 	if not is_bike:
-		var jz := -signf(local.z) if absf(local.z) > half_l * 0.4 else 0.0
-		var jx := signf(local.x) if absf(local.x) > half_w * 0.5 else 0.0
-		_jolt_v += Vector2(-jz * closing * 0.05, jx * closing * 0.045)
+		var tier := 0.7 if closing < MEDIUM_HIT else (1.0 if closing < HEAVY_HIT else 1.3)
+		var jz := clampf(-local.z / maxf(half_l, 0.5), -1.0, 1.0)
+		var jx := clampf(local.x / maxf(half_w, 0.4), -1.0, 1.0)
+		_jolt_v += Vector2(-jz * closing * 0.05 * tier, jx * closing * 0.045 * tier).limit_length(1.4)
+	# owner 12-30: a medium or heavy hit on a corner breaks that side's headlight right away
+	if closing >= MEDIUM_HIT and mi and not is_bike and local.z < -half_l * 0.45 and absf(local.x) > half_w * 0.15:
+		var side := signf(local.x)
+		var key := "lamp_l" if side < 0.0 else "lamp_r"
+		if not visual.has_meta(key):
+			visual.set_meta(key, true)
+			var box0: AABB = visual.get_meta("box") if visual.has_meta("box") else AABB(Vector3(-half_w, 0, -half_l), Vector3(half_w * 2, 1.4, half_l * 2))
+			lamp_broken += CarDamage.break_headlight(mi, box0, side)
 	if closing >= 6.0 and global_position.distance_squared_to(focus) < 60.0 * 60.0:
 		CarFx.burst(get_parent(), at, global_position, closing)
 	if closing >= 6.0 and mi:
@@ -334,6 +351,22 @@ func take_hit(closing: float, at := Vector3.INF) -> void:
 	_show_damage()
 	if dead and not was_dead and mode == Mode.PLAYER:
 		Sfx.play3d(self, Sfx.v3("engine_stall"), -2.0, 0.02, 8.0)
+	if mode == Mode.PLAYER:
+		last_hit_dir = (global_position - at) * Vector3(1, 0, 1)
+		last_hit_dir = last_hit_dir.normalized() if last_hit_dir.length() > 0.01 else Vector3.ZERO
+		if closing >= HEAVY_HIT:
+			_hit_stop()
+
+## owner 12-30: a heavy crash holds the world for about 40 ms (sound keeps playing) so the hit lands.
+## One at a time, and never again within a second, so a scrape cannot stutter the game.
+static var _stop_until := 0
+func _hit_stop() -> void:
+	var now := Time.get_ticks_msec()
+	if now < _stop_until or not is_inside_tree():
+		return
+	_stop_until = now + 1000
+	Engine.time_scale = 0.05
+	get_tree().create_timer(0.04, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
 
 func repair() -> void:
 	health = 100.0
@@ -896,8 +929,12 @@ func _impact_sound(strength: float) -> void:
 	if crash_cool > 0.0:
 		return
 	crash_cool = 0.35
-	var n := "crash_light" if strength < 7.0 else ("crash_medium" if strength < 12.0 else "crash_heavy")
-	Sfx.play3d(self, Sfx.v3(n), linear_to_db(clampf(strength / 14.0, 0.35, 1.0)) - 1.0, 0.06, 10.0)
+	var n := "crash_light" if strength < MEDIUM_HIT else ("crash_medium" if strength < HEAVY_HIT else "crash_heavy")
+	# owner 12-30: louder and lower the harder the hit (a light tap is a muffled knock)
+	var vol := linear_to_db(clampf(strength / 14.0, 0.25, 1.0)) - (5.0 if strength < MEDIUM_HIT else 1.0)
+	Sfx.play3d(self, Sfx.v3(n), vol, 0.06, 10.0)
+	if strength >= HEAVY_HIT:
+		Sfx.play3d(self, Sfx.v3("crash_medium"), vol - 6.0, 0.10, 10.0)   # layered crunch under the heavy hit
 	if strength > 9.0:
 		_skid(clampf(strength / 18.0, 0.0, 1.0))
 
@@ -945,7 +982,8 @@ func _handle_hits(vel: Vector3) -> void:
 			var j := closing * share * 1.15
 			oc.shove(-n * j + vel.normalized() * closing * 0.05, col.get_position())
 			knock += n * closing * (1.0 - share) * 0.4
-			knock = knock.limit_length(KNOCK_MAX)
+			# owner 12-30: a heavy crash soaks up the rebound (no rubber-ball bounce off the other car)
+			knock = knock.limit_length(KNOCK_MAX if closing < HEAVY_HIT else 2.5)
 			# build 423: an off-centre hit also turns our own car a little (it never just stops straight)
 			var r_hit := col.get_position() - global_position
 			r_hit.y = 0.0

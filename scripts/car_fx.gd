@@ -25,6 +25,38 @@ static func _init_meshes() -> void:
 	gm.metallic = 0.3
 	_glass_mesh.material = gm
 
+## owner 12-30: emitters come from a small pool (POOL per kind, reused round robin) instead of a new
+## node per hit, so back-to-back crashes never build up nodes or particles: at most
+## POOL x (sparks 24 + glass 30 + dust 12) particles alive, whatever the number of hits.
+const POOL := 3
+static var _pool := {}
+static var _next := {}
+static var created := 0   # emitters ever made (smoke test: stays at most 3 x POOL)
+
+static func _take(kind: String, parent: Node, make: Callable) -> CPUParticles3D:
+	var arr: Array = _pool.get(kind, [])
+	arr = arr.filter(func(e): return is_instance_valid(e) and e.is_inside_tree())
+	_pool[kind] = arr
+	if arr.size() < POOL:
+		var e: CPUParticles3D = make.call()
+		e.one_shot = true
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(e)
+		arr.append(e)
+		created += 1
+		return e
+	var i: int = (int(_next.get(kind, 0)) + 1) % POOL
+	_next[kind] = i
+	return arr[i]
+
+static func live_particles() -> int:
+	var n := 0
+	for k in _pool:
+		for e in _pool[k]:
+			if is_instance_valid(e) and e.emitting:
+				n += e.amount
+	return n
+
 ## `at` the contact point, `centre` the car's centre (sparks fly away from it), `strength` m/s.
 static func burst(parent: Node, at: Vector3, centre: Vector3, strength: float) -> void:
 	if parent == null or not parent.is_inside_tree():
@@ -33,49 +65,47 @@ static func burst(parent: Node, at: Vector3, centre: Vector3, strength: float) -
 	var out := at - centre
 	out.y = 0.0
 	out = out.normalized() if out.length() > 0.01 else Vector3.UP
-	var sp := CPUParticles3D.new()
-	sp.mesh = _spark_mesh
-	sp.amount = int(clampf(strength * 2.0, 12.0, 32.0))
-	sp.one_shot = true
-	sp.explosiveness = 0.95
-	sp.lifetime = 0.45
+	var sp := _take("spark", parent, func():
+		var e := CPUParticles3D.new()
+		e.mesh = _spark_mesh
+		e.amount = 24
+		e.explosiveness = 0.95
+		e.lifetime = 0.5
+		e.spread = 55.0
+		e.initial_velocity_min = 3.0
+		e.gravity = Vector3(0, -9.8, 0)
+		e.damping_min = 0.5
+		e.damping_max = 1.0
+		e.scale_amount_min = 0.6
+		e.scale_amount_max = 1.4
+		var ramp := Gradient.new()
+		ramp.set_color(0, Color(1.0, 0.95, 0.7, 1.0))
+		ramp.set_color(1, Color(1.0, 0.45, 0.05, 0.0))
+		e.color_ramp = ramp
+		return e)
 	sp.direction = (out + Vector3(0, 0.6, 0)).normalized()
-	sp.spread = 55.0
-	sp.initial_velocity_min = 3.0
 	sp.initial_velocity_max = 3.0 + strength * 0.5
-	sp.gravity = Vector3(0, -9.8, 0)
-	sp.scale_amount_min = 0.6
-	sp.scale_amount_max = 1.4
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(1.0, 0.95, 0.7, 1.0))
-	ramp.set_color(1, Color(1.0, 0.35, 0.05, 0.0))
-	sp.color_ramp = ramp
-	sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(sp)
 	sp.global_position = at
-	sp.emitting = true
-	_free_later(sp, 1.0)
+	sp.restart()
 	if strength >= 8.0:
 		_dust(parent, at, out, strength)
 	if strength >= 9.0:
-		var gl := CPUParticles3D.new()
-		gl.mesh = _glass_mesh
-		gl.amount = int(clampf(strength * 2.5, 20.0, 40.0))
-		gl.one_shot = true
-		gl.explosiveness = 0.9
-		gl.lifetime = 0.6
+		var gl := _take("glass", parent, func():
+			var e := CPUParticles3D.new()
+			e.mesh = _glass_mesh
+			e.amount = 30
+			e.explosiveness = 0.9
+			e.lifetime = 0.6
+			e.spread = 70.0
+			e.initial_velocity_min = 1.5
+			e.gravity = Vector3(0, -12.0, 0)
+			e.angular_velocity_min = -360.0
+			e.angular_velocity_max = 360.0
+			return e)
 		gl.direction = (out + Vector3(0, 0.8, 0)).normalized()
-		gl.spread = 70.0
-		gl.initial_velocity_min = 1.5
 		gl.initial_velocity_max = 2.5 + strength * 0.25
-		gl.gravity = Vector3(0, -12.0, 0)
-		gl.angular_velocity_min = -360.0
-		gl.angular_velocity_max = 360.0
-		gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(gl)
 		gl.global_position = at + Vector3(0, 0.3, 0)
-		gl.emitting = true
-		_free_later(gl, 1.6)
+		gl.restart()
 
 ## Phase 10ai (owner: better crashes): a hard hit also kicks up a grey puff of dust and smoke at the
 ## contact point that spreads and fades in about a second (soft billboard quads, no shadow).
@@ -91,34 +121,32 @@ static func _dust(parent: Node, at: Vector3, out: Vector3, strength: float) -> v
 		dm.vertex_color_use_as_albedo = true
 		dm.albedo_texture = _soft_dot()
 		_dust_mesh.material = dm
-	var d := CPUParticles3D.new()
-	d.mesh = _dust_mesh
-	d.amount = int(clampf(strength, 8.0, 16.0))
-	d.one_shot = true
-	d.explosiveness = 0.85
-	d.lifetime = 1.1
+	var d := _take("dust", parent, func():
+		var e := CPUParticles3D.new()
+		e.mesh = _dust_mesh
+		e.amount = 12
+		e.explosiveness = 0.85
+		e.lifetime = 1.1
+		e.spread = 80.0
+		e.initial_velocity_min = 0.6
+		e.gravity = Vector3(0, 0.4, 0)
+		e.damping_min = 1.5
+		e.damping_max = 2.5
+		e.scale_amount_min = 0.7
+		e.scale_amount_max = 1.3
+		var sc := Curve.new()
+		sc.add_point(Vector2(0, 0.6))
+		sc.add_point(Vector2(1, 2.2))
+		e.scale_amount_curve = sc
+		var ramp := Gradient.new()
+		ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.55))
+		ramp.set_color(1, Color(0.55, 0.54, 0.52, 0.0))
+		e.color_ramp = ramp
+		return e)
 	d.direction = (out + Vector3(0, 0.5, 0)).normalized()
-	d.spread = 80.0
-	d.initial_velocity_min = 0.6
 	d.initial_velocity_max = 1.2 + strength * 0.08
-	d.gravity = Vector3(0, 0.4, 0)
-	d.damping_min = 1.5
-	d.damping_max = 2.5
-	d.scale_amount_min = 0.7
-	d.scale_amount_max = 1.3
-	var sc := Curve.new()
-	sc.add_point(Vector2(0, 0.6))
-	sc.add_point(Vector2(1, 2.2))
-	d.scale_amount_curve = sc
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.55))
-	ramp.set_color(1, Color(0.55, 0.54, 0.52, 0.0))
-	d.color_ramp = ramp
-	d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(d)
 	d.global_position = at + Vector3(0, 0.2, 0)
-	d.emitting = true
-	_free_later(d, 1.6)
+	d.restart()
 
 static var _dot: ImageTexture
 static func _soft_dot() -> ImageTexture:

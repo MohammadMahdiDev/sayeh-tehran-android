@@ -19,7 +19,6 @@ const RUN := 5.2
 const CLIP_WALK := 1.45
 const CLIP_RUN := 3.9
 const GRAVITY := 20.0
-const DASH := 9.6       # owner 12-30: the runner button runs faster than the sprint button
 const SPRINT := 7.6      # v9.4: held sprint button (GTA style), the run clip played faster
 const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 1.2 m high, 0.7 s in the air)
 var _jump_req := false
@@ -142,9 +141,6 @@ func _physics_process_timed(delta: float) -> void:
 		var spd := WALK * clampf(amount / 0.6, 0.45, 1.0) if amount < 0.75 else RUN
 		if sprinting:
 			spd = SPRINT
-		if ui != null and ui.is_held("dash") and amount > 0.12 and not talking:
-			sprinting = true
-			spd = DASH
 		# review stage 3: walking starts and stops smoothly (was instant): the ground velocity eases to the
 		# stick's speed, faster when slowing down than when setting off
 		var horiz := walk_step(_hv, wish.normalized() * spd if amount > 0.12 else Vector3.ZERO, delta)
@@ -203,15 +199,25 @@ func _physics_process_timed(delta: float) -> void:
 		arm.spring_length = lerpf(arm.spring_length, 4.2, clampf(delta * 3.0, 0.0, 1.0))
 	rig.rotation = Vector3(pitch, yaw, 0)
 	# short camera shake after a crash
+	# owner 12-30: the shake follows the hit's direction and dies away (a damped swing along the
+	# push, not random jitter); a hard hit also widens the view for a moment
+	if fov_kick > 0.0:
+		fov_kick = maxf(fov_kick - delta * 14.0, 0.0)
+		cam.fov += fov_kick * delta * 6.0
 	if shake > 0.0:
 		shake = maxf(shake - delta * 1.8, 0.0)
-		cam.h_offset = randf_range(-1.0, 1.0) * shake * 0.35
-		cam.v_offset = randf_range(-1.0, 1.0) * shake * 0.25
+		_shake_t += delta
+		var sw := sin(_shake_t * 38.0) * shake * exp(-_shake_t * 3.0)
+		cam.h_offset = shake_dir.x * sw * 0.45
+		cam.v_offset = shake_dir.y * sw * 0.30 + randf_range(-0.15, 0.15) * shake * 0.25
 	elif cam.h_offset != 0.0 or cam.v_offset != 0.0:
 		cam.h_offset = 0.0
 		cam.v_offset = 0.0
 
 var shake := 0.0
+var shake_dir := Vector2(1, 0.4)   # owner 12-30: screen direction of the last hit's push
+var _shake_t := 0.0
+var fov_kick := 0.0
 var _hv := Vector3.ZERO   # review stage 3: eased ground velocity on foot
 const WALK_ACCEL := 9.0    # m/s^2 setting off (walk speed in about 0.3 s)
 const WALK_DECEL := 16.0   # m/s^2 stopping
@@ -227,6 +233,12 @@ var bot := false   # benchmark auto-driver (main.bench)
 
 func _on_crash(strength: float) -> void:
 	shake = maxf(shake, shake_for(strength))   # v8: gentler (owner: too violent); review 3: by impact
+	_shake_t = 0.0
+	if car and car.last_hit_dir != Vector3.ZERO:
+		var bx := car.global_transform.basis
+		shake_dir = Vector2(bx.x.dot(car.last_hit_dir), 0.5 + 0.5 * absf(bx.z.dot(car.last_hit_dir))).normalized()
+	if strength >= Car.HEAVY_HIT:
+		fov_kick = 6.0
 	# Phase 10cj 4b: the 9f hit-stop (the world frozen for 60 ms on a hard hit) is gone: on the phone it
 	# read as a lag right at the moment of the crash (owner, build 297)
 	# Phase 9a: a hard hit on a motorbike throws the rider off; a light one does not (owner)
