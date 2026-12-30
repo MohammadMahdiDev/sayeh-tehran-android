@@ -1617,7 +1617,7 @@ static func _airport(a: Array) -> Node3D:
 	# (v9.5 gate B: the terminal is the owner's model, ModelsV2 "mehrabad_terminal")
 	var field := MeshKit.mesh_instance(st, MeshKit.material(0.8))
 	n.add_child(field)
-	Streamer.map_twin(field, Color(0.26, 0.28, 0.26))
+	Streamer.map_twin(field, Streamer.MAP_FIELD)   # 12-30: the map palette (Streamer.MAP_*)
 	# fence: car and player stop at it
 	var body := StaticBody3D.new()
 	n.add_child(body)

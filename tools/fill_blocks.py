@@ -219,3 +219,7 @@ def corners(cx, cz, w, d, yaw, k=0.92):
 
 if __name__ == "__main__":
     main()
+    # 12-30: the base map image (assets/map/overview.png) is drawn from the final tiles, so it runs
+    # right after the blocks are filled (it used to be a coarse 1024 px picture from build_map)
+    import map_overview
+    map_overview.main()

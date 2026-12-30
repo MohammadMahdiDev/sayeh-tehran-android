@@ -60,6 +60,9 @@ var _idx := -1                     # place among the HUD nodes before the full m
 ## frame the HUD draws that one texture and the target's pulsing ring on top.
 const CACHE_PAD := 26.0
 const CACHE_W := MINI + CACHE_PAD * 2.0
+## Half a texel of a baked tile (512 px per 640 m tile): a tile quad is drawn this much larger with
+## clamped UVs so the edge texel repeats over the neighbour instead of leaving a seam.
+const TILE_PAD := 640.0 / 512.0 * 0.5
 var _cv: CanvasItem                # where the draw calls go: self, or the cache canvas
 var _cache_vp: SubViewport
 var _cache_cv: Control
@@ -113,9 +116,8 @@ func _make_cache() -> void:
 	_cache_cv.position = -_cache_origin() * _cache_scale
 	_cache_cv.size = Vector2(1280, 720)
 	_cache_cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sm := ShaderMaterial.new()
-	sm.shader = load("res://shaders/minimap_remap.gdshader")
-	_cache_cv.material = sm
+	# 12-30: no recolouring shader any more. The baked tiles and the base image carry the map palette
+	# themselves (Streamer.MAP_*), so the minimap, the full map and the tiles show the same colours.
 	var ov := OverCanvas.new()
 	ov.mm = self
 	ov.size = Vector2(1280, 720)
@@ -143,6 +145,20 @@ func _signature() -> Array:
 ## Texture coordinate (0..1) of a world point on the whole-map image.
 static func _uv(x: float, z: float) -> Vector2:
 	return Vector2((x - BOX.position.x) / BOX.size.x, (z - BOX.position.y) / BOX.size.y)
+
+## Texture coordinate (0..1) of a world point on a baked tile with map rect `r`.
+static func tile_uv(r: Rect2, x: float, z: float) -> Vector2:
+	return Vector2((x - r.position.x) / r.size.x, (z - r.position.y) / r.size.y)
+
+## World point -> minimap disc offset from its centre (rot: heading in radians; the way ahead is up).
+static func mini_pt(p: Vector3, player: Vector3, ppm: float, rot: float) -> Vector2:
+	return (Vector2(p.x - player.x, p.z - player.z) * ppm).rotated(rot)
+
+## The inverse of mini_pt: what the base image polygon uses for its UVs (what the player sees at screen
+## vector `s` from the disc centre).
+static func mini_world(s: Vector2, player: Vector3, ppm: float, rot: float) -> Vector3:
+	var w := s.rotated(-rot) / ppm
+	return Vector3(player.x + w.x, 0.0, player.z + w.y)
 
 # ---------------------------------------------------------------- route
 
@@ -341,8 +357,8 @@ func _draw_mini() -> void:
 	_draw_map()
 	_draw_overlay()
 
-## The map itself (whole-map image, then the baked tiles in view, then the avenues), rotated so the way
-## Arash faces is up. Drawn through the recolouring shader when cached.
+## The map itself (whole-map image, then the baked tiles in view), rotated so the way Arash faces is
+## up. Both layers use the map palette (Streamer.MAP_*), so there is no recolouring shader any more.
 func _draw_map() -> void:
 	var c := mini_rect().get_center()
 	var R := MINI * 0.5
@@ -351,8 +367,8 @@ func _draw_map() -> void:
 	var pts := _disc(c, R)
 	var uvs := PackedVector2Array()
 	for q in pts:
-		var w := (q - c).rotated(-rot) / ppm
-		uvs.append(_uv(player_pos.x + w.x, player_pos.z + w.y))
+		var wpt := mini_world(q - c, player_pos, ppm, rot)
+		uvs.append(_uv(wpt.x, wpt.z))
 	_cv.draw_polygon(pts, PackedColorArray([Color(1, 1, 1, 1)]), uvs, tex)
 	if streamer:
 		var view := Rect2(player_pos.x - R / ppm * 1.42, player_pos.z - R / ppm * 1.42, R / ppm * 2.84, R / ppm * 2.84)
@@ -361,14 +377,18 @@ func _draw_map() -> void:
 			var tr: Rect2 = b["rect"]
 			if not tr.intersects(view):
 				continue
+			# the quad is grown by half a texel; the UVs are clamped, so the edge texel is repeated into
+			# the neighbour and no transparent seam shows between two tiles
 			var quad := PackedVector2Array()
-			for corner in [tr.position, Vector2(tr.end.x, tr.position.y), tr.end, Vector2(tr.position.x, tr.end.y)]:
+			for corner in [tr.position - Vector2(TILE_PAD, TILE_PAD), Vector2(tr.end.x + TILE_PAD, tr.position.y - TILE_PAD),
+					tr.end + Vector2(TILE_PAD, TILE_PAD), Vector2(tr.position.x - TILE_PAD, tr.end.y + TILE_PAD)]:
 				quad.append(c + _mini_pt(Vector3(corner.x, 0, corner.y), ppm, rot))
 			for poly in Geometry2D.intersect_polygons(pts, quad):
 				var puv := PackedVector2Array()
 				for q in poly:
-					var w := (q - c).rotated(-rot) / ppm
-					puv.append(Vector2((player_pos.x + w.x - tr.position.x) / tr.size.x, (player_pos.z + w.y - tr.position.y) / tr.size.y))
+					var wpt := mini_world(q - c, player_pos, ppm, rot)
+					var tuv := tile_uv(tr, wpt.x, wpt.z)
+					puv.append(Vector2(clampf(tuv.x, 0.0, 1.0), clampf(tuv.y, 0.0, 1.0)))
 				_cv.draw_polygon(poly, PackedColorArray([Color(1, 1, 1, 1)]), puv, b["tex"])
 
 func _draw_overlay() -> void:
@@ -543,7 +563,7 @@ func _wrench(p: Vector2, k: float) -> void:
 	_cv.draw_arc(b + Vector2(1, -1) * k, 3.2 * k, PI * 0.9, PI * 2.4, 8, Color(1, 1, 1), 2.0 * k)
 
 func _mini_pt(p: Vector3, ppm: float, rot: float) -> Vector2:
-	return (Vector2(p.x - player_pos.x, p.z - player_pos.z) * ppm).rotated(rot)
+	return mini_pt(p, player_pos, ppm, rot)
 
 ## The part of segment a-b inside a circle of radius R around the origin (empty when outside).
 static func _clip(a: Vector2, b: Vector2, R: float) -> PackedVector2Array:
@@ -576,14 +596,16 @@ func _s2w(s: Vector2) -> Vector3:
 	return Vector3(v.x, 0, v.y)
 
 func _draw_full() -> void:
-	_cv.draw_rect(Rect2(Vector2.ZERO, _vs()), Color(0.06, 0.07, 0.07, 0.97))
+	_cv.draw_rect(Rect2(Vector2.ZERO, _vs()), Color(Streamer.MAP_BG.r, Streamer.MAP_BG.g, Streamer.MAP_BG.b, 0.97))
 	var tl := _w2s(Vector3(BOX.position.x, 0, BOX.position.y))
 	_cv.draw_texture_rect(tex, Rect2(tl, BOX.size * _zoom), false)
 	if streamer:
 		for k in streamer.baked:
 			var b: Dictionary = streamer.baked[k]
 			var tr: Rect2 = b["rect"]
-			_cv.draw_texture_rect(b["tex"], Rect2(_w2s(Vector3(tr.position.x, 0, tr.position.y)), tr.size * _zoom), false)
+			# half a texel of overlap all round (same as the minimap): no transparent seam between tiles
+			var pad := Vector2(TILE_PAD, TILE_PAD) * _zoom
+			_cv.draw_texture_rect(b["tex"], Rect2(_w2s(Vector3(tr.position.x, 0, tr.position.y)) - pad, tr.size * _zoom + pad * 2.0), false)
 	if route.size() >= 2:
 		var sp := PackedVector2Array()
 		for q in route:

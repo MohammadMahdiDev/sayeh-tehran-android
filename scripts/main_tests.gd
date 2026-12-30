@@ -464,6 +464,214 @@ func _map_test() -> String:
 		return "map: %d route recomputes in 2 s (want 1 to 3)" % n
 	return ""
 
+## 12-30 (owner's map report: the baked tiles and the base layer did not agree and the minimap did not
+## match the street in front of the car). One palette for the base image assets/map/overview.png and
+## the map-layer materials; the road centre of every tile and of the route graph lies on road pixels,
+## a building centre on a block pixel, only road pixels are bright (sidewalk and plaza stay dark), the
+## tile rects sit on the base image's pixel grid, and the projection puts the way ahead up. No shots.
+func _map_align_test() -> String:
+	var m := ui.map
+	var img: Image = m.tex.get_image()
+	if img == null or img.is_empty():
+		return "mapalign: no base image"
+	img.convert(Image.FORMAT_RGB8)
+	var iw := img.get_width()
+	var ih := img.get_height()
+	var names := ["bg", "road", "walk", "block", "grass", "field"]
+	var cols := [Streamer.MAP_BG, Streamer.MAP_ROAD, Streamer.MAP_WALK, Streamer.MAP_BLOCK, Streamer.MAP_GRASS, Streamer.MAP_FIELD]
+	# the imported base texture is lossy webp (compress/mode=1 in its .import from before): the palette
+	# bytes may drift by a few levels, so a pixel counts as a class when it is within MAP_TOL of it
+	var count := {"bg": 0, "road": 0, "walk": 0, "block": 0, "grass": 0, "field": 0}
+	var other := 0
+	var drift := 0.0
+	for y in range(0, ih, 11):
+		for x in range(0, iw, 11):
+			var pi := _map_near(img.get_pixel(x, y), cols)
+			if pi < 0:
+				other += 1
+			else:
+				count[names[pi]] += 1
+				drift += _map_dist
+	drift = drift / float(maxi((iw / 11 + 1) * (ih / 11 + 1), 1)) / 255.0
+	var l_road := Streamer.MAP_ROAD.get_luminance()
+	var l_walk := Streamer.MAP_WALK.get_luminance()
+	var l_block := Streamer.MAP_BLOCK.get_luminance()
+	if other > 0:
+		return "mapalign: %d sampled base pixels are not a palette colour" % other
+	if count["road"] < 500 or count["block"] < 500 or count["walk"] < 100 or count["grass"] < 20:
+		return "mapalign: base image is missing a map class %s" % str(count)
+	if l_road < 0.75 or l_walk > 0.45 or l_walk - l_block < 0.05:
+		return "mapalign: road/sidewalk tones not separated (road %.2f walk %.2f block %.2f)" % [l_road, l_walk, l_block]
+	# 2) the image covers the map box and every tile rect sits on its pixel grid (no half-pixel seams)
+	var aberr := absf(float(iw) / float(ih) - Minimap.BOX.size.x / Minimap.BOX.size.y)
+	if aberr > 0.002:
+		return "mapalign: base aspect %.4f off the map box" % aberr
+	var ib: Array = streamer.index["box"]
+	if absf(float(ib[0]) - Minimap.BOX.position.x) > 0.01 or absf(float(ib[2]) - Minimap.BOX.position.y) > 0.01 \
+			or absf(float(ib[1]) - (Minimap.BOX.position.x + Minimap.BOX.size.x)) > 0.01 or absf(float(ib[3]) - (Minimap.BOX.position.y + Minimap.BOX.size.y)) > 0.01:
+		return "mapalign: Minimap.BOX does not match index.json box %s" % str(ib)
+	var sm := Vector2(iw, ih) / Minimap.BOX.size
+	var tile_n := 0
+	var off_grid := 0
+	for t in streamer.index["tiles"]:
+		var r: Array = t["rect"]
+		var p0 := Minimap._uv(float(r[0]), float(r[1])) * Vector2(iw, ih)
+		var p1 := Minimap._uv(float(r[2]), float(r[3])) * Vector2(iw, ih)
+		if absf(p1.x - p0.x - 640.0 * sm.x) > 0.02 or absf(p1.y - p0.y - 640.0 * sm.y) > 0.02:
+			return "mapalign: tile %s rect is not 640 m on the map" % str(t["file"])
+		if absf(p0.x - roundf(p0.x)) > 0.01 or absf(p0.y - roundf(p0.y)) > 0.01 or absf(p1.x - roundf(p1.x)) > 0.01 or absf(p1.y - roundf(p1.y)) > 0.01:
+			off_grid += 1
+		tile_n += 1
+	if tile_n < 10 or off_grid > 0:
+		return "mapalign: %d of %d tile rects off the base pixel grid" % [off_grid, tile_n]
+	# 3) the real streets: tile road centres on road pixels, building centres on block pixels
+	var road_hit := 0
+	var road_n := 0
+	var block_hit := 0
+	var block_n := 0
+	for t in streamer.index["tiles"]:
+		var f := FileAccess.open("res://assets/map/" + String(t["file"]), FileAccess.READ)
+		var d: Dictionary = JSON.parse_string(f.get_as_text())
+		var roads: Array = d.get("roads", [])
+		for ri in range(0, roads.size(), 3):
+			var flat: Array = roads[ri][2]
+			for i in range(0, flat.size() - 3, 6):
+				var mx := (float(flat[i]) + float(flat[i + 2])) * 0.5
+				var mz := (float(flat[i + 1]) + float(flat[i + 3])) * 0.5
+				if not Minimap.BOX.has_point(Vector2(mx, mz)):
+					continue
+				road_n += 1
+				if _map_class(img, cols, names, mx, mz) == "road":
+					road_hit += 1
+		var bld: Array = d.get("bld", [])
+		for k in range(0, bld.size() - 6, 35):
+			block_n += 1
+			if _map_class(img, cols, names, float(bld[k]), float(bld[k + 1])) == "block":
+				block_hit += 1
+	var road_pct := float(road_hit) / float(maxi(road_n, 1))
+	var block_pct := float(block_hit) / float(maxi(block_n, 1))
+	if road_n < 200 or road_pct < 0.95:
+		return "mapalign: tile roads on road pixels %.3f (%d of %d)" % [road_pct, road_hit, road_n]
+	if block_n < 100 or block_pct < 0.98:
+		return "mapalign: buildings on block pixels %.3f (%d of %d)" % [block_pct, block_hit, block_n]
+	# 4) the route graph (the line the car really drives on) on road pixels
+	var ids := m.astar.get_point_ids()
+	var g_hit := 0
+	var g_walk := 0
+	var g_n := 0
+	var pj := Vector3.INF
+	for k in range(0, ids.size(), 5):
+		var p := m.astar.get_point_position(ids[k])
+		if not Minimap.BOX.has_point(Vector2(p.x, p.z)):
+			continue
+		if pj == Vector3.INF:
+			pj = p
+		g_n += 1
+		match _map_class(img, cols, names, p.x, p.z):
+			"road": g_hit += 1
+			"walk": g_walk += 1
+	var g_pct := float(g_hit) / float(maxi(g_n, 1))
+	if g_n < 100 or g_pct < 0.95 or float(g_hit + g_walk) / float(maxi(g_n, 1)) < 0.98:
+		return "mapalign: route graph on road pixels %.3f (walk %d of %d)" % [g_pct, g_walk, g_n]
+	# 5) the bake source: map-layer materials of a loaded tile use the palette, and the road twin draws its
+	# sidewalk strip (surface 0) in the walk tone and its asphalt (surface 1) in the road tone
+	var mats: Array = []
+	for file in streamer.tiles:
+		if streamer.tiles[file]["state"] == "ready":
+			_map_layer_materials(streamer.tiles[file]["node"], mats)
+	if mats.is_empty():
+		streamer.stream_now(player.global_position)
+		for file in streamer.tiles:
+			if streamer.tiles[file]["state"] == "ready":
+				_map_layer_materials(streamer.tiles[file]["node"], mats)
+	var bad_mat := 0
+	var has_walk := false
+	var has_road := false
+	var pal32 := {}
+	for c in cols:
+		pal32[c.to_rgba32()] = true
+	for e in mats:
+		var c: Color = e[0]
+		if not pal32.has(c.to_rgba32()):
+			bad_mat += 1
+		if int(e[1]) == 2 and int(e[2]) == 0 and c.to_rgba32() == Streamer.MAP_WALK.to_rgba32():
+			has_walk = true
+		if int(e[1]) == 2 and int(e[2]) == 1 and c.to_rgba32() == Streamer.MAP_ROAD.to_rgba32():
+			has_road = true
+	if mats.is_empty() or bad_mat > 0 or not has_walk or not has_road:
+		return "mapalign: map layer materials mats=%d off_palette=%d sidewalk_first=%s asphalt_second=%s" % [mats.size(), bad_mat, has_walk, has_road]
+	# 6) projection: the way the car faces is up on the minimap, 20 m right is right, the inverse (base
+	# polygon UVs) returns the same world point, and the full map's _w2s/_s2w round trip
+	var ppm := Minimap.MINI / Minimap.MINI_M
+	var perr := 0.0
+	for deg in [0.0, 37.0, 90.0, 143.0, 180.0, 271.0]:
+		var th := deg_to_rad(deg)
+		var fwd := Vector3(-sin(th), 0.0, -cos(th))
+		var rgt := Vector3(cos(th), 0.0, -sin(th))
+		perr = maxf(perr, Minimap.mini_pt(pj + fwd * 20.0, pj, ppm, th).distance_to(Vector2(0.0, -20.0 * ppm)))
+		perr = maxf(perr, Minimap.mini_pt(pj + rgt * 20.0, pj, ppm, th).distance_to(Vector2(20.0 * ppm, 0.0)))
+		var q := pj + rgt * 13.0 - fwd * 7.0
+		perr = maxf(perr, Minimap.mini_world(Minimap.mini_pt(q, pj, ppm, th), pj, ppm, th).distance_to(q))
+	if perr > 0.01:
+		return "mapalign: minimap projection error %.3f m" % perr
+	var tuv_err := Minimap.tile_uv(Rect2(0.0, 0.0, 640.0, 640.0), 640.0, 0.0).distance_to(Vector2(1.0, 0.0))
+	var pan0 := m._pan
+	var zoom0 := m._zoom
+	m._pan = Vector2(pj.x, pj.z)
+	var wpt := pj + Vector3(30.0, 0.0, -20.0)
+	var fs := m._w2s(wpt)
+	var fs_err := fs.distance_to(m._vs() * 0.5 + Vector2(30.0, -20.0) * m._zoom)
+	var fb_err := m._s2w(fs).distance_to(wpt)
+	m._pan = pan0
+	m._zoom = zoom0
+	if tuv_err > 0.0001 or fs_err > 0.01 or fb_err > 0.01:
+		return "mapalign: full map uv %.4f w2s %.3f s2w %.3f" % [tuv_err, fs_err, fb_err]
+	print("SMOKE MAPALIGN base=%dx%d px_per_m=%.2f palette=%s drift=%.3f tile_road=%.3f block=%.3f graph=%.3f (walk %d/%d) tiles=%d off_grid=%d mats=%d road_lum=%.2f walk_lum=%.2f proj_err=%.3f" % [
+		iw, ih, sm.x, str(count), drift, road_pct, block_pct, g_pct, g_walk, g_n, tile_n, off_grid, mats.size(), l_road, l_walk, maxf(perr, maxf(fs_err, fb_err))])
+	return ""
+
+## How far a pixel may be from a palette colour and still count as that class (8-bit levels).
+const MAP_TOL := 32
+var _map_dist := 0.0
+
+## Index of the palette colour nearest to `c` (max channel difference), or -1 when further than MAP_TOL.
+## Sets _map_dist to that difference in 8-bit levels.
+func _map_near(c: Color, cols: Array) -> int:
+	var best := -1
+	var bd := 999
+	for i in cols.size():
+		var p: Color = cols[i]
+		var d: int = maxi(absi(int(c.r8) - int(p.r8)), maxi(absi(int(c.g8) - int(p.g8)), absi(int(c.b8) - int(p.b8))))
+		if d < bd:
+			bd = d
+			best = i
+	_map_dist = float(bd)
+	return best if bd <= MAP_TOL else -1
+
+## The palette class of the base image pixel under world point (x, z), or "" off the palette.
+func _map_class(img: Image, cols: Array, names: Array, x: float, z: float) -> String:
+	var uv := Minimap._uv(x, z)
+	var px := clampi(int(uv.x * img.get_width()), 0, img.get_width() - 1)
+	var py := clampi(int(uv.y * img.get_height()), 0, img.get_height() - 1)
+	var pi := _map_near(img.get_pixel(px, py), cols)
+	return names[pi] if pi >= 0 else ""
+
+## Materials of the map-layer twins under `n`: [albedo colour, mesh surface count, surface index].
+func _map_layer_materials(n: Node, out: Array) -> void:
+	if n is MeshInstance3D and (n as MeshInstance3D).layers & Streamer.MAP_LAYER != 0:
+		var mi := n as MeshInstance3D
+		var sc := mi.mesh.get_surface_count() if mi.mesh != null else 0
+		for s in mini(mi.get_surface_override_material_count(), sc):
+			var mat := mi.get_surface_override_material(s)
+			if mat is StandardMaterial3D:
+				out.append([(mat as StandardMaterial3D).albedo_color, sc, s])
+	elif n is MultiMeshInstance3D and (n as MultiMeshInstance3D).layers & Streamer.MAP_LAYER != 0:
+		var mm := n as MultiMeshInstance3D
+		if mm.material_override is StandardMaterial3D:
+			out.append([(mm.material_override as StandardMaterial3D).albedo_color, 0, -1])
+	for c in n.get_children():
+		_map_layer_materials(c, out)
+
 ## v9.3: a car parked tight against the driver's side: Arash must use the passenger door, slide across,
 ## and nothing of him may pass through either car.
 func _passenger_door_test() -> String:
@@ -1723,6 +1931,11 @@ func _smoke() -> void:
 	var map_err := await _map_test()
 	if map_err != "":
 		push_error("SMOKE FAIL: " + map_err)
+		get_tree().quit(1)
+		return
+	var align_err := _map_align_test()
+	if align_err != "":
+		push_error("SMOKE FAIL: " + align_err)
 		get_tree().quit(1)
 		return
 	player.global_position = marker.global_position

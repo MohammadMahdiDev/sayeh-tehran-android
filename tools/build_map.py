@@ -5,7 +5,7 @@ Input  tools/data/tehran-roads.geojson, tools/data/tehran-landmarks.geojson (Ope
 Output assets/map/index.json      tiles, box, landmarks, neighbourhoods, road labels, mission points
        assets/map/t_<ix>_<iz>.json one per 640 m tile: roads (class, width, polyline, Persian name) and building boxes
        assets/map/graph.json      the route graph (ring road + four avenues + the real network)
-       assets/map/overview.png    the whole map from the same data (full-map fallback, <= 1024 px)
+       (assets/map/overview.png - the base map image - is written by tools/map_overview.py after fill_blocks)
 
 Scale 1:3 (real metres / 3; Phase 10j, owner: 1:5 was too small), origin Azadi Square, x east, z south.
 The playable box is x -2400..1740, z -3400..2280 game metres (real x -7200..5220, z -10200..6840).
@@ -615,39 +615,8 @@ def main():
                "airport": list(airport), "exits": [list(e) for i, e in enumerate(exits) if all(math.dist(e, f) > 60.0 for f in exits[:i])], "source": "OpenStreetMap contributors, ODbL"},
               open(os.path.join(OUT, "index.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 
-    # ---- overview image (full-map fallback): dark ground, grey streets, green parks
-    try:
-        from PIL import Image, ImageDraw
-        W = BOX[1] - BOX[0]
-        H = BOX[3] - BOX[2]
-        k = 1024.0 / max(W, H)
-        img = Image.new("RGB", (int(W * k), int(H * k)), (28, 31, 33))
-        dr = ImageDraw.Draw(img)
-
-        def px(x, z):
-            return ((x - BOX[0]) * k, (z - BOX[2]) * k)
-        for b in blds:
-            r = max(b[2], b[3]) * 0.5 * k
-            c = px(b[0], b[1])
-            dr.rectangle([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=(48, 51, 56))
-        for idk in ("laleh_park", "eram_park"):
-            c = px(lm[idk]["x"], lm[idk]["z"])
-            r = CLEAR[idk] * k
-            dr.ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=(61, 107, 66))
-        a0 = px(airport[0] - airport[2], airport[1] - airport[3])
-        a1 = px(airport[0] + airport[2], airport[1] + airport[3])
-        dr.rectangle([a0, a1], fill=(48, 50, 46))
-        for (cls, w, name, pts) in sorted(lines, key=lambda l: -CLASSES.index(l[0])):
-            dr.line([px(*p) for p in pts], fill=(163, 166, 173),
-                    width=max(1, int(round(w * k))))
-        c = px(0, 0)
-        for (g, col) in ((ROAD_W + 9.0, (163, 166, 173)), (0.0, (61, 107, 66))):
-            dr.ellipse([c[0] - (PARK_RX + g) * k, c[1] - (PARK_RZ + g) * k, c[0] + (PARK_RX + g) * k, c[1] + (PARK_RZ + g) * k], fill=col)
-        for e in avenue_ends:
-            dr.line([px(e[0] * 0.3, e[1] * 0.3), px(*e)], fill=(163, 166, 173), width=max(1, int(AVENUE_W * k)))
-        img.save(os.path.join(OUT, "overview.png"))
-    except ImportError:
-        print("PIL missing: overview.png not written")
+    # ---- overview.png (the base map image) is written by tools/map_overview.py after fill_blocks: it
+    # reads the final tiles (roads, filled buildings) and draws them with the game's map palette.
 
     print("lines %d (links %d, stubs %d)  graph %d points %d edges  buildings %d  tiles %d" % (
         len(lines), len(links), len(stubs), len(graph["points"]), len(graph["edges"]), len(blds), len(index)))

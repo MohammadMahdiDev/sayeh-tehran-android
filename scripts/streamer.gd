@@ -93,12 +93,20 @@ const JOOB_EDGE := Color(0.58, 0.57, 0.54)
 const KERB_Y := 0.034
 ## v9.3 part C: the minimap is an orthographic render of the scene from above. The map look comes from
 ## twins of the ground meshes (same mesh, flat colour) on this render layer, which the game cameras skip.
+##
+## Map palette (12-30, owner's map report): ONE palette for the baked tiles and for the base image
+## assets/map/overview.png (tools/map_overview.py writes these exact bytes; SMOKE MAPALIGN compares the
+## image and the map-layer materials with these values). Road is the only bright tone; sidewalk, plaza
+## and park paths are a separate dark slate, so a sidewalk never reads as a street.
 const MAP_LAYER := 1 << 19
-const MAP_ROAD := Color(0.64, 0.65, 0.68)
-const MAP_WALK := Color(0.30, 0.31, 0.33)
-const MAP_BLOCK := Color(0.19, 0.20, 0.22)
-const MAP_GRASS := Color(0.24, 0.42, 0.26)
-const MAP_BG := Color(0.11, 0.12, 0.13)
+const MAP_BG := Color8(18, 23, 33)        # ground between buildings
+const MAP_ROAD := Color8(219, 224, 235)   # asphalt: the only near-white on the map
+const MAP_WALK := Color8(66, 77, 97)      # sidewalk strips, plazas, park paths: NOT a road
+const MAP_BLOCK := Color8(38, 46, 61)     # buildings
+const MAP_GRASS := Color8(43, 84, 51)     # parks
+const MAP_FIELD := Color8(52, 78, 58)     # Mehrabad field (places.gd)
+## All palette colours the map layer may use (the list SMOKE MAPALIGN checks every twin against).
+const MAP_PALETTE := [MAP_BG, MAP_ROAD, MAP_WALK, MAP_BLOCK, MAP_GRASS, MAP_FIELD]
 const BAKE_PX := 512   # per 640 m tile (1.25 m a pixel); the limit is 1024
 const STAGES := ["parse", "roads", "walk", "asphalt", "paint", "names", "furn_plan", "furn_cell", "block_plan", "block_cell", "shapes"]
 
