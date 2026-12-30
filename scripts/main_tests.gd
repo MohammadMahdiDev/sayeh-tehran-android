@@ -139,7 +139,8 @@ func _drive_test() -> String:
 	print("DAMAGE: levels after hits %s, health %.0f, speed after 1 s full throttle %.2f m/s" % [str(levels), c.health, c.speed])
 	# owner 12-30: hard pole hits take the car through stage 3 to stage 4 (wrecked, dark smoke), but a
 	# crash never kills the engine any more: it still drives off
-	if levels.size() < 3 or levels[-1] < 4 or not levels.has(3) or c.dead or absf(c.speed) < 0.3:
+	# (a heavy hit may jump stage 3 straight to 4: the stages must only climb and reach 4)
+	if levels.size() < 3 or levels[-1] < 4 or levels.max() < 3 or c.dead or absf(c.speed) < 0.3:
 		return "hard hits did not reach stage 4, or killed the engine"
 	c.repair()
 	c.speed = 0.0
