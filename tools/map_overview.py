@@ -18,15 +18,16 @@ what the game's map layer draws, with the same palette and the same geometry rul
 The palette bytes are the same as Streamer.MAP_BG / MAP_ROAD / MAP_WALK / MAP_BLOCK / MAP_GRASS /
 MAP_FIELD; SMOKE MAPALIGN compares this image with those constants in the game.
 
-0.5 px per metre (2 m a pixel): a 640 m tile is exactly 320 px and the box starts on a whole pixel,
-so every tile boundary falls on the base image's pixel grid. It runs at the end of tools/fill_blocks.py
-(map-rebuild) and can be run by hand after the tiles exist:
+0.35 px per metre (12-30, owner: lag then the app quit near Azadi: 0.5 px/m was a 2070x2840 RGBA8
+image = 23.5 MB; 0.35 is 1449x1988 = 11.5 MB and still crisp on the minimap). A 640 m tile is exactly
+224 px and the box starts on a whole pixel, so every tile boundary falls on the base image's pixel grid.
+It runs at the end of tools/fill_blocks.py (map-rebuild) and can be run by hand after the tiles exist:
   python3 tools/map_overview.py
 """
 import json, math, os
 
 OUT = "assets/map"
-PPM = 0.5
+PPM = 0.35
 TILE = 640.0
 WALK_EXTRA = 7.0                      # Streamer.WALK_EXTRA: sidewalk strip beyond the asphalt, each side
 ROAD_Y = [0.030, 0.028, 0.026, 0.024, 0.022]   # Streamer.ROAD_Y: motorway..link; the higher one is on top

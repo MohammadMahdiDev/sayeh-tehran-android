@@ -12,6 +12,7 @@ extends Node3D
 ## Roads stage 6: lane width of the real roads (tools/build_map.py LANE_W) and a count for the smoke test.
 const LANE_W := 3.3
 var lane_dashes := 0
+var center_lines := 0   # solid double yellow centre dividers painted (smoke)
 const DIR := "res://assets/map/"
 const LOAD_M := 900.0
 const FREE_M := 1200.0
@@ -85,6 +86,7 @@ const JGRID := 32.0                                    # junction grid cell (wor
 const ROAD_Y := [0.030, 0.028, 0.026, 0.024, 0.022]   # motorway, trunk, primary, secondary, link
 const WALK_EXTRA := 7.0                                # sidewalk strip beyond the asphalt (both sides)
 const PAINT_WHITE := Color(0.90, 0.90, 0.86)
+const PAINT_YELLOW := Color(0.92, 0.78, 0.18)
 const PAINT_GREY := Color(0.62, 0.62, 0.60)
 const KERB_YELLOW := Color(0.92, 0.74, 0.12)
 const KERB_BLACK := Color(0.08, 0.08, 0.08)
@@ -136,6 +138,13 @@ var parked_total := 0      # parked cars on streamed main streets (v9.5)
 ## instance as a slot {mi, i, mdl, xf, col, shape}; main swaps a real Car in for the one by the player.
 var parked_slots: Array = []
 var baked := {}            # file -> {"tex": ImageTexture, "rect": Rect2} (kept after the tile is freed)
+## 12-30 (owner: lag then the app quit near Azadi): the baked tile textures were kept for all 70 tiles
+## (~1 MB each RGBA8 512 px = ~70 MB) for the whole session. Only the BAKE_KEEP nearest to the focus
+## stay; the rest are dropped and baked again (BAKE_REFRESH_M) when the player comes back.
+const BAKE_KEEP := 20
+const BAKE_REFRESH_M := 800.0
+var park_boxes := {}       # tile file -> Array of [centre: Vector2, fwd: Vector2, half length, half width]
+var parked_skipped := 0    # parked cars not placed because they would overlap another one (smoke)
 var _bake_q: Array = []
 var _bake_vp: SubViewport
 var _bake_cam: Camera3D
@@ -316,10 +325,17 @@ func _update_sets() -> void:
 	for w in want:
 		if _job.is_empty() or _job["file"] != w[1]:
 			_queue.append(w[1])
+	# baked textures are bounded (BAKE_KEEP): ready tiles near the focus whose bake was dropped are baked again
+	for file in tiles:
+		if tiles[file]["state"] != "ready" or baked.has(file) or _bake_q.has(file) or file == _bake_file:
+			continue
+		if _rect_dist(_tile_rect(file), focus) < BAKE_REFRESH_M:
+			_bake_q.append(file)
 
 func _free(file: String) -> void:
 	freed_total += 1
 	_deck_add(file, {})   # roads stage 4b
+	park_boxes.erase(file)
 	var t: Dictionary = tiles[file]
 	if not _job.is_empty() and _job["file"] == file:
 		_drop_task(_job)
@@ -651,7 +667,7 @@ func _roads(j: Dictionary) -> bool:
 					if _on_other_asphalt(j, a + d * k + o, ri) or _on_other_asphalt(j, m + o, ri) \
 							or _on_other_asphalt(j, a + d * k1 + o, ri):
 						continue
-					_paint_quad(j, a + d * k + o, a + d * k1 + o, 0.06, py, worn(PAINT_GREY, m + o))   # E4: worn
+					_paint_quad(j, a + d * k + o, a + d * k1 + o, 0.075, py, worn(PAINT_WHITE, m + o))   # E4: worn
 					j["n_paint"] += 1
 			k = k1
 		# Phase 9d (Tehran street identity): on primary and secondary streets a yellow-and-black kerb
@@ -680,17 +696,32 @@ func _roads(j: Dictionary) -> bool:
 						j["n_paint"] += 5
 				kk = kk1
 			j["kerb_run"] = fposmod(j.get("kerb_run", 0.0) + L, 4.0)
-		# centre dashes, the 3 on / 5 off rhythm carried over the bends
-		# Roads stage 6 (owner said yes, 2026-12-29): expressways (class 0 and 1) get a dashed line between
-		# every pair of lanes instead of one centre dash; the lane count comes from the width (stage 2:
-		# lanes x LANE_W + 1 m), so a one-lane ramp has none. Same paint mesh, no extra draw call.
-		if hw >= 4.5:
-			var offs: Array = [0.0]
-			if cls <= 1:
-				var nl := maxi(1, roundi((hw * 2.0 - 1.0) / LANE_W))
-				offs = []
-				for lk in range(1, nl):
-					offs.append((float(lk) - nl * 0.5) * LANE_W)
+		# Lane markings (owner 12-30: «خطوط اتوبانا و خیابونا اصولی نیست»): a solid double yellow centre
+		# divider between the two directions on expressways and 4+-lane main roads, and evenly spaced
+		# dashed white dividers between the lanes of each direction (3 m on / 5 m off). The lane count
+		# comes from the width (build_map: lanes x 3.3 m + 1 m); odd counts (one-way carriageways) get
+		# only lane dividers. Same paint mesh, no extra draw call.
+		if hw >= 3.8:
+			var nl := clampi(roundi((hw * 2.0 - 1.0) / LANE_W), 2, 10)
+			var solid_centre: bool = nl % 2 == 0 and (cls <= 1 or nl >= 4)
+			if solid_centre and not _crossing(j, a + d * (L * 0.5), ri, d):
+				var clear := true
+				for t: float in [0.0, 0.5, 1.0]:
+					if _on_other_asphalt(j, a + d * (L * t), ri):
+						clear = false
+						break
+				if clear:
+					for o2: float in [-0.16, 0.16]:
+						var ov2: Vector3 = side * o2
+						_paint_quad(j, a + ov2, p + ov2, 0.075, py, worn(PAINT_YELLOW, a + d * (L * 0.5) + ov2))
+						j["n_paint"] += 1
+					center_lines += 1
+			var offs: Array = []
+			for lk in range(1, nl):
+				var o3 := (float(lk) - nl * 0.5) * LANE_W
+				if solid_centre and absf(o3) < 0.1:
+					continue   # the centre already has the solid divider
+				offs.append(o3)
 			var s: float = j["dash"]
 			while s < L:
 				var e := minf(s + 3.0, L)
@@ -698,9 +729,9 @@ func _roads(j: Dictionary) -> bool:
 				if e - s > 0.5 and not _crossing(j, m, ri, d):
 					for o in offs:
 						var ov: Vector3 = side * float(o)
-						if cls <= 1 and _on_other_asphalt(j, m + ov, ri):
+						if _on_other_asphalt(j, m + ov, ri):
 							continue
-						_paint_quad(j, a + d * s + ov, a + d * e + ov, 0.08 if cls > 1 else 0.12, py, worn(PAINT_WHITE, m + ov))   # E4: worn
+						_paint_quad(j, a + d * s + ov, a + d * e + ov, 0.10 if cls <= 1 else 0.08, py, worn(PAINT_WHITE, m + ov))   # E4: worn
 						j["n_paint"] += 1
 						if cls <= 1:
 							lane_dashes += 1
@@ -1068,6 +1099,46 @@ static func _deck_cells(decks: Array) -> Dictionary:
 const MOUTH_NO_PARK := 60.0
 static var _mouth_ends: Array = []
 
+## 12-30 (owner's screenshot: two parked cars clipped into each other): a parked car is placed only
+## when its footprint (CarModels.spec length x width + 0.35 m clearance) overlaps no parked car already
+## planned in this tile or a neighbour. 2D separating-axis test of the two rotated boxes.
+static func _obb_hit(c0: Vector2, f0: Vector2, hl0: float, hw0: float, c1: Vector2, f1: Vector2, hl1: float, hw1: float) -> bool:
+	var a0 := Vector2(-f0.y, f0.x)
+	var a1 := Vector2(-f1.y, f1.x)
+	var d := c1 - c0
+	for ax: Vector2 in [f0, a0, f1, a1]:
+		var r0 := absf(f0.dot(ax)) * hl0 + absf(a0.dot(ax)) * hw0
+		var r1 := absf(f1.dot(ax)) * hl1 + absf(a1.dot(ax)) * hw1
+		if absf(d.dot(ax)) > r0 + r1:
+			return false
+	return true
+
+static func _park_near_files(file: String) -> Array:
+	var p := file.trim_prefix("t_").trim_suffix(".json").split("_")
+	if p.size() != 2:
+		return []
+	var out := []
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			if dx != 0 or dz != 0:
+				out.append("t_%d_%d.json" % [int(p[0]) + dx, int(p[1]) + dz])
+	return out
+
+func park_blocked(file: String, q: Vector3, d: Vector3, mdl: String) -> bool:
+	var sp: Dictionary = CarModels.spec(mdl)
+	var hl := float(sp.get("len", 4.5)) * 0.5 + 0.35
+	var hw := float(sp.get("wid", 1.8)) * 0.5 + 0.25
+	var c := Vector2(q.x, q.z)
+	var f := Vector2(d.x, d.z)
+	var files: Array = [file] + _park_near_files(file)
+	for fb: String in files:
+		if not park_boxes.has(fb):
+			continue
+		for b: Array in park_boxes[fb]:
+			if _obb_hit(c, f, hl, hw, b[0], b[1], b[2], b[3]):
+				return true
+	return false
+
 static func near_mouth(q: Vector3, r: float) -> bool:
 	if _mouth_ends.is_empty():
 		for deg in Geo.AVENUES:
@@ -1429,11 +1500,18 @@ func _furniture_plan(j: Dictionary) -> bool:
 							var q: Vector3 = p + d * 6.0 + side * (hw - 1.05) * sgn
 							if _crossing(j, q, -1, d) or _on_road(rgrid, q, ri, 1.2) or near_mouth(q, MOUTH_NO_PARK):
 								continue
+							var models: Array = _cars_fx().keys()
+							var mdl: String = models[rng.randi() % models.size()]
+							if park_blocked(String(j["file"]), q, d, mdl):
+								parked_skipped += 1
+								continue
+							if not park_boxes.has(j["file"]):
+								park_boxes[j["file"]] = []
+							var sp_p: Dictionary = CarModels.spec(mdl)
+							(park_boxes[j["file"]] as Array).append([Vector2(q.x, q.z), Vector2(d.x, d.z), float(sp_p.get("len", 4.5)) * 0.5, float(sp_p.get("wid", 1.8)) * 0.5])
 							var key := Vector2i(floori(q.x / FURN_CELL), floori(q.z / FURN_CELL))
 							if not cells.has(key):
 								cells[key] = [[], [], [], [], {}, [], []]
-							var models: Array = _cars_fx().keys()
-							var mdl: String = models[rng.randi() % models.size()]
 							var xf := Transform3D(Basis.looking_at(d * sgn, Vector3.UP), q)
 							var col: Color = CarModels.PAINTS[rng.randi() % CarModels.PAINTS.size()]
 							var bymodel: Dictionary = cells[key][4]
@@ -2259,7 +2337,22 @@ func _bake_step() -> void:
 		var r: Array = _tile_rect(_bake_file)
 		baked[_bake_file] = {"tex": ImageTexture.create_from_image(img), "rect": Rect2(r[0], r[1], r[2] - r[0], r[3] - r[1])}
 		bake_count += 1
+		_prune_baked()
 	_bake_file = ""
+
+## Keeps at most BAKE_KEEP baked tile textures, dropping the ones farthest from the focus first.
+func _prune_baked() -> void:
+	while baked.size() > BAKE_KEEP:
+		var worst := ""
+		var wd := -1.0
+		for k in baked:
+			var d := _rect_dist(_tile_rect(k), focus)
+			if d > wd:
+				wd = d
+				worst = k
+		if worst == "":
+			break
+		baked.erase(worst)
 
 ## The four tiles that share an edge with tile `file` (t_<x>_<z>.json).
 static func _neighbour_files(file: String) -> Array:

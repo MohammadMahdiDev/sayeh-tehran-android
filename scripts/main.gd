@@ -763,14 +763,23 @@ func _environment() -> void:
 func _spawn_cars() -> void:
 	# A row of parked cars on the outer lane, south side, one of each model
 	var names := ["tara", "dena", "samand", "405", "pars", "pride"] + CarModels.premium_names() + CarModels.NEW_CARS   # Phase 9j, 10f
+	# 12-30 (owner: two parked cars clipped into each other at Azadi): the row was spaced by a fixed
+	# 3.4 degrees; now every car is placed by its own length + 1.2 m of air along the ring arc, so no two
+	# row cars can ever touch whatever model is in the list.
+	var row_g := Geo.ROAD_W - 2.2
+	var row_a := deg_to_rad(-70.0)
+	var prev_half := 0.0
 	for i in names.size():
 		var c := Car.new()
 		add_child(c)
 		var taxi: bool = names[i] == "samand"
 		c.setup(names[i], CarModels.TAXI_YELLOW if taxi else CarModels.PAINTS[i % CarModels.PAINTS.size()], taxi)
-		var a := deg_to_rad(-70.0 - i * 3.4)
-		var p := Geo.ring_point(a, Geo.ROAD_W - 2.2)
-		c.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(a, Geo.ROAD_W - 2.2), Vector3.UP), p)
+		var ln := float(CarModels.spec(names[i]).get("len", 4.4))
+		if i > 0:
+			var arc := Vector2((Geo.PARK_RX + row_g) * sin(row_a), (Geo.PARK_RZ + row_g) * cos(row_a)).length()
+			row_a += (prev_half + 1.2 + ln * 0.5) / arc
+		c.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(row_a, row_g), Vector3.UP), Geo.ring_point(row_a, row_g))
+		prev_half = ln * 0.5
 		c.world = self
 		c.damaged.connect(_on_damaged.bind(c))
 		cars.append(c)
@@ -779,8 +788,7 @@ func _spawn_cars() -> void:
 	var bk := Car.new()
 	add_child(bk)
 	bk.setup("motorbike_125", Color.WHITE)
-	var ba := deg_to_rad(-70.0 - names.size() * 3.4)
-	bk.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(ba, Geo.ROAD_W - 2.2), Vector3.UP), Geo.ring_point(ba, Geo.ROAD_W - 2.2))
+	_beside_row(row_a, prev_half, bk)
 	bk.world = self
 	bk.damaged.connect(_on_damaged.bind(bk))
 	cars.append(bk)
@@ -790,8 +798,7 @@ func _spawn_cars() -> void:
 	var jw := Car.new()
 	add_child(jw)
 	jw.setup("bike_jawa", Color.WHITE)
-	var ja := deg_to_rad(-70.0 - (names.size() + 1) * 3.4)
-	jw.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(ja, Geo.ROAD_W - 2.2), Vector3.UP), Geo.ring_point(ja, Geo.ROAD_W - 2.2))
+	_beside_row(row_a, prev_half, jw)
 	jw.world = self
 	jw.damaged.connect(_on_damaged.bind(jw))
 	cars.append(jw)
@@ -818,6 +825,14 @@ func _spawn_cars() -> void:
 			c.speed = c.cruise
 			traffic.append(c)
 			_set_range(c, CAR_VIEW_M)
+
+## 12-30: puts a two-wheeler at the end of the ring row, 1.2 m past the last car (same arc spacing).
+func _beside_row(last_a: float, last_half: float, c: Car) -> void:
+	var g := Geo.ROAD_W - 2.2
+	var ln := float(CarModels.spec(c.model).get("len", 2.1))
+	var arc := Vector2((Geo.PARK_RX + g) * sin(last_a), (Geo.PARK_RZ + g) * cos(last_a)).length()
+	var a := last_a + (last_half + 1.2 + ln * 0.5) / arc
+	c.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(a, g), Vector3.UP), Geo.ring_point(a, g))
 
 ## Phase 10cj step 7: the owner's road centre barrier («Urban Road Center Barrier», Graphend, Sketchfab
 ## Standard, 544 tris) down the avenue median, 1 m off the centre line (clear of the median trees),
@@ -1599,7 +1614,8 @@ func _tutor_tick(delta: float) -> void:
 		_tutor_end()
 	else:
 		ui.set_button_visible("tskip", true)
-		say(TUTOR_LINES[st], 6.0)
+		# 12-30 (owner: «این متن نباید بیاد»): the «راهنما:» bottom-centre banner is not shown any more;
+		# the pulsing button, the ground arrow and the objective line still guide the first job.
 
 ## H9: the practical tutorial: besides the line, the button to press pulses and a gold arrow on the
 ## ground, a few metres ahead of Arash, points at where to go (the first order's blue mark, then the
@@ -2540,13 +2556,9 @@ func _tutorial() -> void:
 		return
 	cf.set_value("progress", "tutorial_done", true)
 	cf.save(TouchUI.SETTINGS_PATH)
-	var hints := [
-		[5.0, "راهنما: با نیمهٔ چپ صفحه راه برو، با کشیدن نیمهٔ راست دور و برت را ببین."],
-		[11.0, "راهنما: کنار هر ماشین یا موتور، دکمهٔ «سوار» ظاهر می‌شود."],
-		[17.0, "راهنما: نقشهٔ گوشه را لمس کن؛ نشانه‌های رنگی مأموریت‌ها هستند."],
-	]
-	for h in hints:
-		get_tree().create_timer(h[0]).timeout.connect(func(): say(h[1], 5.0))
+	# 12-30 (owner: «این متن نباید بیاد»): the three timed «راهنما:» bottom-centre hints are no longer shown,
+	# and the practical guide's arrow/button pulse lives in _tutor_tick.
+	pass
 
 func _action() -> void:
 	if phase == Phase.FAILED:
@@ -2639,16 +2651,24 @@ func _on_damaged(level: int, c: Car) -> void:
 	if c.is_bike:
 		# Phase 9a: a motorbike has no body panels or headlamp cluster to dent (owner)
 		match level:
-			1: say("موتور خط و خش برداشت.", 2.0)
-			2: say("گلگیر و دسته‌ی موتور ضربه خورد.", 2.5)
-			3: say("موتور بد کار می‌کند و کند شده. تعمیرگاه (آچار) روی نقشه است.", 3.5)
-			4: say("موتور خاموش شد. تعمیرگاه یا یک وسیله‌ی دیگر.", 3.5)
+			1:
+				pass
+			2:
+				pass
+			3:
+				say("موتور بد کار می‌کند و کند شده. تعمیرگاه (آچار) روی نقشه است.", 3.5)
+			4:
+				say("موتور خاموش شد. تعمیرگاه یا یک وسیله‌ی دیگر.", 3.5)
 		return
 	match level:
-		1: say("ماشین خط و خش برداشت.", 2.0)
-		2: say("بدنه فرو رفت و یک چراغ شکست.", 2.5)
-		3: say("موتور دود می‌کند؛ ماشین کند شده و فرمان می‌کشد. تعمیرگاه (آچار) روی نقشه است.", 3.5)
-		4: say("موتور خاموش شد. تعمیرگاه یا یک ماشین دیگر.", 3.5)
+		1:
+			pass   # 12-30 (owner: «این متن نباید بیاد»): no bottom-centre toast for light damage
+		2:
+			pass
+		3:
+			say("موتور دود می‌کند؛ ماشین کند شده و فرمان می‌کشد. تعمیرگاه (آچار) روی نقشه است.", 3.5)
+		4:
+			say("موتور خاموش شد. تعمیرگاه (آچار) روی نقشه است.", 3.5)
 
 ## Ground under a car (v8 soft obstacles): 0 road (or open city), 1 raised walk/kerb, 2 lawn,
 ## 3 flower bed (park edge band and avenue medians).

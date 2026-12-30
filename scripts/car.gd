@@ -290,6 +290,13 @@ var dead: bool:
 	get:
 		return health <= 0.0
 
+## 12-30 (owner: «ماشین تصادف کرد و زد خاموش شده ولی کار میکرد و خاموش نشد»): damage stage 4 is the
+## real «engine off» state (the message that fires there is now true): no throttle, forward or reverse,
+## only coasting and braking until the car is repaired (repair() clears the damage). Same as dead.
+var engine_off: bool:
+	get:
+		return dead or damage_level >= 4
+
 ## A hit with `closing` m/s at world point `at`. Loss grows with the impact energy (closing squared):
 ## 6 m/s costs ~3, 8 m/s ~9 (stage 1 at once), 10 m/s ~17, 13 m/s 35, capped at 60 per hit. A light hit
 ## (under 7 m/s) never takes the car past stage 2, so scrapes and bumps never kill the engine.
@@ -1100,11 +1107,11 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		collision_mask = 1 | 2 | City.LAYER_KERB   # driven (also by the smoke test while PARKED)
 	_skid_cool = maxf(_skid_cool - delta, 0.0)
 	_crank_cool = maxf(_crank_cool - delta, 0.0)
-	if dead:
+	if engine_off:
 		if throttle > 0.3 and _crank_cool <= 0.0 and mode == Mode.PLAYER:
 			_crank_cool = 2.6
 			Sfx.play3d(self, Sfx.v3("engine_crank_fail"), -3.0, 0.03, 8.0)
-		throttle = minf(throttle, 0.0) if speed > 0.0 else 0.0   # engine dead: brake only
+		throttle = minf(throttle, 0.0) if speed > 0.0 else 0.0   # engine off: brake only, no drive
 	if _start_t > 0.0:
 		_start_t -= delta
 		throttle = minf(throttle, 0.0)   # starter still turning
@@ -1329,7 +1336,7 @@ func _turbo_step(throttle: float, sp: Dictionary, delta: float) -> void:
 		boost_cool = maxf(boost_cool - delta, 0.0)
 	if gas and not _gas_was:
 		if _gas_tap_t <= TURBO_TAP and boost_t == 0.0 and boost_cool == 0.0 and mode == Mode.PLAYER \
-				and bool(sp.get("turbo", false)) and not dead:
+				and bool(sp.get("turbo", false)) and not engine_off:
 			boost_t = TURBO_TIME
 			boost_count += 1
 			_gas_tap_t = 99.0
@@ -1430,7 +1437,7 @@ func base_pitch() -> float:
 
 ## Turning the key when the player gets in: engine_start, or a failed crank if the engine is dead.
 func start_engine() -> void:
-	if dead:
+	if engine_off:
 		Sfx.play3d(self, Sfx.v3("engine_crank_fail"), -3.0, 0.03, 8.0)
 		_crank_cool = 2.6
 		return
@@ -1438,7 +1445,7 @@ func start_engine() -> void:
 	_start_t = 0.6
 
 func _engine_sound(delta: float = 1.0 / 60.0) -> void:
-	if mode != Mode.PLAYER or dead or _start_t > 0.0 or pedal:
+	if mode != Mode.PLAYER or engine_off or _start_t > 0.0 or pedal:
 		_engine_stop()
 		return
 	if _eng.is_empty():

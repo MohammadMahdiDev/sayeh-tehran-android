@@ -137,11 +137,18 @@ func _drive_test() -> String:
 	for i in 60:
 		c.drive(1.0, 0.0, dt)
 	print("DAMAGE: levels after hits %s, health %.0f, speed after 1 s full throttle %.2f m/s" % [str(levels), c.health, c.speed])
-	# owner 12-30: hard pole hits take the car through stage 3 to stage 4 (wrecked, dark smoke), but a
-	# crash never kills the engine any more: it still drives off
+	# owner 12-30: hard pole hits take the car through stage 3 to stage 4 (wrecked, dark smoke); the
+	# stage-4 message says «موتور خاموش شد» and the engine must really be off: holding throttle gives no
+	# drive (nor reverse). repair() brings it back.
 	# (a heavy hit may jump stage 3 straight to 4: the stages must only climb and reach 4)
-	if levels.size() < 3 or levels[-1] < 4 or levels.max() < 3 or c.dead or absf(c.speed) < 0.3:
-		return "hard hits did not reach stage 4, or killed the engine"
+	if levels.size() < 3 or levels[-1] < 4 or levels.max() < 3 or c.dead or absf(c.speed) > 0.05:
+		return "hard hits did not reach stage 4, or a stage-4 engine still drives"
+	c.repair()
+	c.speed = 0.0
+	for i in 60:
+		c.drive(1.0, 0.0, dt)
+	if c.speed < 0.3:
+		return "repair did not bring the engine back after stage 4"
 	c.repair()
 	c.speed = 0.0
 	# v9.3: every model at stage 2+: windscreen found and cracked, one headlight broken; dent time
@@ -866,7 +873,7 @@ func _gate3_test() -> String:
 	street_walkers.focus = far
 	for i in 60:
 		street_walkers._process(0.3)
-	print("FURNITURE trees, lamps, benches and bus stops on streamed streets: %d; parked cars %d; street walkers placed %d" % [streamer.furniture_total, streamer.parked_total, street_walkers.placed_total])
+	print("FURNITURE trees, lamps, benches and bus stops on streamed streets: %d; parked cars %d (skipped overlaps %d); street walkers placed %d" % [streamer.furniture_total, streamer.parked_total, streamer.parked_skipped, street_walkers.placed_total])
 	if streamer.parked_total == 0 or street_walkers.placed_total == 0:
 		return "street props: no parked cars or no street walkers"
 	# Phase 10v: a sidewalk walker steps aside from the player's car coming at it
@@ -1730,7 +1737,7 @@ func _road_detail_test() -> String:
 				holes += 1
 	var share_ok := patches > 200 and patches < 550 and holes > 60 and holes < 350
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
-	print("SMOKE LANEPAINT expressway_lane_dashes=%d (roads stage 6, info)" % (streamer.lane_dashes if streamer else -1))
+	print("SMOKE LANEPAINT expressway_lane_dashes=%d center_lines=%d (roads stage 6, info)" % [(streamer.lane_dashes if streamer else -1), (streamer.center_lines if streamer else -1)])
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
 	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
 	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
@@ -2173,6 +2180,10 @@ func _smoke() -> void:
 		nc_err = _parked_lamps_test()
 	if nc_err == "":
 		nc_err = _street_swap_test()
+	if nc_err == "":
+		nc_err = _park_overlap_test()
+	if nc_err == "":
+		nc_err = _engine_off_test()
 	if nc_err == "":
 		nc_err = await _extra_cars_test()
 	if nc_err == "":
@@ -3270,6 +3281,79 @@ func _lights_test() -> String:
 	if not stopped or not queued or moved < 5.0:
 		return "lights: stopped=%s (%.1f m) queued=%s (%.1f m) moved on green %.1f m (b: lead=%s yielding=%s yield_t=%.1f held=%s path=%d/%d lead_d=%s pos=%s; a pos=%s)" % [stopped, a_gap, queued, q_gap, moved,
 			_lb_name, _lb_y, _lb_yt, _lb_h, _lb_pi, b.path.size(), _lb_d, _lb_pos, p_red]
+	return ""
+
+## 12-30 (owner: two parked cars clipped into each other at Azadi, «ماشین تصادف کرد و زد خاموش شده
+## ولی کار میکرد»): no two parked cars overlap (length x width from CarModels.spec) in the ring row or
+## in the loaded street-parked slots, and damage stage 4 really cuts throttle/reverse until repair.
+func _park_overlap_test() -> String:
+	var boxes := []   # [centre: Vector2, fwd: Vector2, half length, half width, tag]
+	for c: Car in cars:
+		if c.mode != Car.Mode.PARKED or c.global_position.y < -10.0 or c.half_l < 1.5:
+			continue
+		var yaw := c.global_rotation.y
+		boxes.append([Vector2(c.global_position.x, c.global_position.z), Vector2(-sin(yaw), -cos(yaw)), c.half_l, c.half_w, c.model])
+	for sl: Dictionary in streamer.parked_slots:
+		if not is_instance_valid(sl.get("mi")) or not sl.has("xf"):
+			continue
+		var xf: Transform3D = sl["xf"]
+		var sp: Dictionary = CarModels.spec(String(sl["mdl"]))
+		if float(sp.get("len", 4.5)) < 3.0:
+			continue
+		var fz := -xf.basis.z
+		boxes.append([Vector2(xf.origin.x, xf.origin.z), Vector2(fz.x, fz.z), float(sp["len"]) * 0.5, float(sp["wid"]) * 0.5, String(sl["mdl"])])
+	var bad := 0
+	var ex := ""
+	for i in boxes.size():
+		var a: Array = boxes[i]
+		for k in range(i + 1, boxes.size()):
+			var b: Array = boxes[k]
+			if absf(a[0].x - b[0].x) > 14.0 or absf(a[0].y - b[0].y) > 14.0:
+				continue
+			if Streamer._obb_hit(a[0], a[1], a[2] - 0.05, a[3] - 0.05, b[0], b[1], b[2] - 0.05, b[3] - 0.05):
+				bad += 1
+				if ex == "":
+					ex = "%s@%.1f,%.1f ~ %s@%.1f,%.1f" % [a[4], a[0].x, a[0].y, b[4], b[0].x, b[0].y]
+	print("SMOKE PARKOVERLAP boxes=%d overlaps=%d skipped=%d %s" % [boxes.size(), bad, streamer.parked_skipped, ex])
+	if bad > 0:
+		return "parked cars overlap: %s" % ex
+	return ""
+
+func _engine_off_test() -> String:
+	var c: Car = null
+	for k: Car in cars:
+		if k.mode == Car.Mode.PARKED and k.half_l >= 1.5 and not k.is_bike:
+			c = k
+			break
+	if c == null:
+		return "engine off: no parked car"
+	var p0 := c.global_transform
+	var h0 := c.health
+	var d0 := c.damage_level
+	for i in 20:
+		c.take_hit(14.0, c.global_position + Vector3(0.8, 0.6, -1.8))
+	c.speed = 0.0
+	for i in 60:
+		c.drive(1.0, 0.0, 1.0 / 60.0)
+	var fwd_sp := absf(c.speed)
+	for i in 60:
+		c.drive(-1.0, 0.0, 1.0 / 60.0)
+	var rev_sp := absf(c.speed)
+	var off_ok: bool = c.engine_off and c.damage_level >= 4 and fwd_sp < 0.05 and rev_sp < 0.05
+	c.repair()
+	c.speed = 0.0
+	for i in 60:
+		c.drive(1.0, 0.0, 1.0 / 60.0)
+	var run_sp := c.speed
+	c.speed = 0.0
+	c.global_transform = p0
+	c.health = h0
+	c.damage_level = d0
+	c.repair()
+	c.global_transform = p0
+	print("SMOKE ENGINEOFF off=%s fwd=%.2f rev=%.2f after_repair=%.1f" % [off_ok, fwd_sp, rev_sp, run_sp])
+	if not off_ok or run_sp < 1.0:
+		return "engine off: off=%s fwd %.2f rev %.2f repair %.1f" % [off_ok, fwd_sp, rev_sp, run_sp]
 	return ""
 
 ## Phase 10h smoke: walking up to a car parked along a street swaps in a real Car the button finds.
