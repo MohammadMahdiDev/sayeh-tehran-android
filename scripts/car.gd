@@ -246,6 +246,11 @@ var _near := true
 var _shape: CollisionShape3D
 var half_l := 2.2
 var half_w := 0.85
+var col_h := 1.35   # height of the collision box (the roof the player can stand on)
+
+## World-space top of this car's collision box (12-30: player ledge-grab / mantle onto vehicles).
+func top_y() -> float:
+	return global_position.y + col_h
 
 ## Collisions only where they matter (phone profile: physics 12.6 ms at the square). A car on rails
 ## (traffic, or parked and untouched) detects nothing itself (mask 0): the player's car and the player
@@ -569,9 +574,18 @@ func setup(p_model: String, paint: Color, p_taxi := false) -> void:
 	var box := BoxShape3D.new()
 	var L: float = CarModels.spec(model)["len"]
 	var W: float = CarModels.spec(model)["wid"]
-	box.size = Vector3(W, 1.0 if is_bike else 1.2, L)
+	# 12-30 (owner: «باگ پرش، از وسط میره تو اتوبوس»): every vehicle used to have a 1.2 m tall box (top 1.35 m),
+	# so the top of a 3 m bus was inside its own visible body and a jump onto it landed the player inside.
+	# The collider height now follows the visible body box (CarModels meta "box", the merged mesh AABB);
+	# a bike keeps the low slab. A car stays at least 1.2 m tall.
+	var bh := 1.0 if is_bike else 1.35
+	if visual.has_meta("box"):
+		var vb: AABB = visual.get_meta("box")
+		bh = 1.0 if is_bike else clampf(vb.end.y + 0.04, 1.2, 3.6)
+	col_h = bh
+	box.size = Vector3(W, bh, L)
 	cs.shape = box
-	cs.position.y = 0.75
+	cs.position.y = bh * 0.5
 	add_child(cs)
 	_shape = cs
 	half_l = L * 0.5

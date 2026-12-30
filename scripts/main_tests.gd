@@ -450,6 +450,41 @@ func _pedestrian_test() -> String:
 
 ## Minimap route: A* finds a route from the start to the marker, and walking along it recomputes it
 ## at most once a second.
+## 12-30 (new Obsidian-Navy & Brushed Champagne-Gold map UI): the full map opens and draws, its header
+## chips filter (همه / مأموریت / تعمیرگاه), the on-screen + / − / recenter buttons work, and the round close
+## button closes it. Minimap clock pill follows the HUD (hidden on the title screen).
+func _fullmap_ui_test() -> String:
+	var m := ui.map
+	m.open_full(true)
+	await _wait(2)
+	var chips: Array = m._chip_rects()
+	if chips.size() != 3:
+		m.open_full(false)
+		return "fullmap: %d chips" % chips.size()
+	m.tap((chips[1] as Rect2).get_center())
+	var f1: bool = m.filter == 1
+	m.tap((chips[2] as Rect2).get_center())
+	var f2: bool = m.filter == 2
+	m.tap((chips[0] as Rect2).get_center())
+	var f0: bool = m.filter == 0
+	var z0: float = m._zoom
+	m.tap((m._zoom_rects()[0] as Rect2).get_center())
+	var z_in: bool = m._zoom > z0 + 0.001
+	m.tap((m._zoom_rects()[1] as Rect2).get_center())
+	var z_out: bool = absf(m._zoom - z0) < 0.001
+	m._pan = Vector2(500.0, 500.0)
+	m.tap(m._recenter_rect().get_center())
+	var rec: bool = m._pan.distance_to(Vector2(m.player_pos.x, m.player_pos.z)) < 0.01
+	await _wait(1)
+	var was_open := m.full_open
+	m.tap(m.close_rect().get_center())
+	var closed: bool = was_open and not m.full_open
+	var ok: bool = f1 and f2 and f0 and z_in and z_out and rec and closed
+	print("SMOKE FULLMAP chips=%d filter=%s/%s/%s zoom_in=%s zoom_out=%s recenter=%s close=%s ok=%s" % [chips.size(), f1, f2, f0, z_in, z_out, rec, closed, ok])
+	if not ok:
+		return "fullmap: chips=%d filter=%s/%s/%s zoom=%s/%s recenter=%s close=%s" % [chips.size(), f1, f2, f0, z_in, z_out, rec, closed]
+	return ""
+
 func _map_test() -> String:
 	_feed_map()
 	var m := ui.map
@@ -1516,20 +1551,14 @@ func _tutor_test() -> String:
 	_tutor_t = 0.0
 	_tutor_tick(0.1)
 	var live_ok := tutor_step == (2 if player.car else 1)
-	# H9: the button to press pulses (step 1), the ground arrow points at the target (step 2), and the
-	# skip button ends it and hides both
+	# H9: the button to press pulses (step 1) and the skip button ends the tutorial; 12-30: the gold ground
+	# arrow was removed completely at the owner's request (no arrow mesh may ever be created or shown)
 	var pulse_ok: bool = ui.pulse_id == ("" if player.car else "car") and ui.buttons["tskip"].visible
 	tutor_step = 2
 	_tutor_arrow_update()
-	var tgt := _tutor_target()
-	var arrow_ok := tgt != Vector3.INF and tutor_arrow != null
-	if arrow_ok and tutor_arrow.visible:
-		var fwd := -tutor_arrow.global_transform.basis.z
-		var base: Vector3 = player.car.global_position if player.car else player.global_position
-		var want := Vector3(tgt.x - base.x, 0, tgt.z - base.z).normalized()
-		arrow_ok = Vector2(fwd.x, fwd.z).normalized().dot(Vector2(want.x, want.z)) > 0.98
+	var arrow_ok: bool = tutor_arrow == null or not tutor_arrow.visible
 	_on_button("tskip")
-	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and tutor_arrow != null and not tutor_arrow.visible
+	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and (tutor_arrow == null or not tutor_arrow.visible)
 	Progress.done = done0
 	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
 	tutor_step = s0
@@ -1721,6 +1750,113 @@ func _ao_test() -> String:
 
 ## E4: worn lane marks and road patches/manholes come from a position hash (stable), stay in range, and
 ## the streamed tiles built so far carry some of them in their paint meshes.
+## 12-30 (owner: «دو طرفه بودن خیابان‌ها هنوز مشکل دارن» + «خط نذار وسط اتوبان»): every tile road carries
+## the real OSM oneway flag (5th value); the lane-marking plan gives a one-way carriageway (all
+## expressways, each half of a divided boulevard) NO centre line and only white dashed lane dividers,
+## a two-way city street a solid yellow centre (double on 4+ lanes) and alleys no paint at all.
+func _road_divider_test() -> String:
+	var t: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/t_0_0.json", FileAccess.READ).get_as_text())
+	var roads: Array = t["roads"]
+	var flagged := 0
+	var ow1 := 0
+	var ow0 := 0
+	for r in roads:
+		if r.size() > 4 and (int(r[4]) == 0 or int(r[4]) == 1):
+			flagged += 1
+			if int(r[4]) == 1:
+				ow1 += 1
+			else:
+				ow0 += 1
+	var exp: Dictionary = Streamer.lane_plan(1, 5.45, 1)      # 10.9 m one-way trunk (expressway carriageway)
+	var exp_ok: bool = exp["centre"] == "" and (exp["offs"] as Array).size() == 2
+	var hw2: Dictionary = Streamer.lane_plan(0, 11.0, 1)      # 22 m one-way motorway
+	var hw_ok: bool = hw2["centre"] == "" and (hw2["offs"] as Array).size() == 5
+	var st2: Dictionary = Streamer.lane_plan(3, 3.8, 0)       # 7.6 m two-way city street: single yellow
+	var st2_ok: bool = st2["centre"] == "single" and (st2["offs"] as Array).is_empty()
+	var av: Dictionary = Streamer.lane_plan(2, 7.1, 0)        # 14.2 m two-way avenue: double yellow
+	var av_ok: bool = av["centre"] == "double" and (av["offs"] as Array).size() == 2
+	var alley: Dictionary = Streamer.lane_plan(4, 3.0, 0)     # 6 m alley: no paint
+	var alley_ok: bool = alley["centre"] == "" and (alley["offs"] as Array).is_empty()
+	var ec: int = streamer.express_centres if streamer else 0
+	var cc: int = streamer.center_lines if streamer else 0
+	var od: int = streamer.oneway_lane_roads if streamer else 0
+	print("SMOKE LANEPAINT tile_roads=%d flagged=%d oneway=%d twoway=%d | trunk_ow_centre='%s' dashes=%d motorway_dashes=%d street=%s avenue=%s alley=%s | painted_centres=%d oneway_roads=%d express_centres=%d" % [
+		roads.size(), flagged, ow1, ow0, str(exp["centre"]), (exp["offs"] as Array).size(), (hw2["offs"] as Array).size(),
+		str(st2["centre"]), str(av["centre"]), str(alley["centre"]), cc, od, ec])
+	if flagged != roads.size() or ow1 == 0 or ow0 == 0:
+		return "road dividers: tile roads without the oneway flag (%d/%d, oneway %d, two-way %d)" % [flagged, roads.size(), ow1, ow0]
+	if not (exp_ok and hw_ok and st2_ok and av_ok and alley_ok):
+		return "road dividers: lane plan wrong (trunk %s, motorway %s, street %s, avenue %s, alley %s)" % [str(exp), str(hw2), str(st2), str(av), str(alley)]
+	if ec != 0:
+		return "road dividers: yellow centre painted on an expressway (%d)" % ec
+	return ""
+
+## 12-30 (owner: «باگ پرش، از وسط میره تو اتوبوس! پرش باید جوری باشه ک اگه نیاز به دست داشته باشه دستش
+## رو بگیره و بره بالا»): the bus collider is as tall as its visible body (was 1.35 m, so its roof sat
+## inside the bus) and jumping into its rear grabs the roof edge and hoists the player cleanly onto the
+## roof without the capsule ever entering the collider. A car collider stays at its real roof height,
+## and a ledge higher than a jump plus arm reach is not climbable (the player stays blocked outside).
+func _jump_bus_test() -> String:
+	if player.car:
+		player.leave(true)
+	player.busy = 0.0
+	var keep_pos := player.global_position
+	var keep_yaw := player.yaw
+	var keep_move := ui.move
+	var c := Car.new()
+	add_child(c)
+	c.setup("citybus", Color(0.16, 0.19, 0.42), false)
+	c.world = self
+	c.global_transform = Transform3D(Basis(), Vector3(9000, 0, 9000))
+	var top: float = c.top_y()
+	var tall_ok: bool = top >= 2.4 and c.half_l >= 5.0
+	var c2 := Car.new()
+	add_child(c2)
+	c2.setup("pride", Color(0.8, 0.8, 0.8), false)
+	c2.world = self
+	c2.global_transform = Transform3D(Basis(), Vector3(9030, 0, 9000))
+	var car_top: float = c2.top_y()
+	var car_ok: bool = car_top >= 1.1 and car_top <= 1.9
+	var apex := Player.JUMP_V * Player.JUMP_V / (2.0 * Player.GRAVITY)
+	var too_high_ok: bool = apex + Player.MANTLE_REACH < 4.5
+	# approach the bus from behind (its rear is +Z; front is -Z), facing it, running and jumping
+	player.global_position = Vector3(9000, 0.05, 9000 + c.half_l + 0.9)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	ui.move = Vector2(0, -1)
+	await _wait(3)
+	var m0: int = player.mantles
+	var clipped := false
+	var mantled_at := -1
+	var jump_y := 0.0
+	player.jump()
+	for i in 150:
+		await get_tree().physics_frame
+		jump_y = maxf(jump_y, player.global_position.y)
+		var cc: Vector3 = c.global_transform.affine_inverse() * (player.global_position + Vector3(0, 0.9, 0))
+		if absf(cc.x) < c.half_w - 0.25 and absf(cc.z) < c.half_l - 0.25 and cc.y < c.col_h - 0.05 and cc.y > 0.05:
+			clipped = true
+		if player.mantles > m0:
+			mantled_at = i
+			break
+	ui.move = keep_move
+	player.velocity = Vector3.ZERO
+	var on_roof: bool = player.mantles > m0 and player.global_position.y > top - 0.2
+	var loc := c.global_transform.affine_inverse() * player.global_position
+	var inside_foot: bool = absf(loc.x) < c.half_w and absf(loc.z) < c.half_l
+	var ok: bool = tall_ok and car_ok and too_high_ok and not clipped and on_roof and inside_foot and mantled_at >= 0
+	print("SMOKE JUMPBUS bus_top=%.2f car_top=%.2f tall=%s car=%s apex=%.2f reach=%.2f too_high=%s clipped=%s mantled_at=%d y=%.2f on_roof=%s inside=%s climb=%s" % [
+		top, car_top, tall_ok, car_ok, apex, Player.MANTLE_REACH, too_high_ok, clipped, mantled_at, player.global_position.y, on_roof, inside_foot, ok])
+	c.queue_free()
+	c2.queue_free()
+	player.global_position = keep_pos
+	player.yaw = keep_yaw
+	player.velocity = Vector3.ZERO
+	await _wait(2)
+	if not ok:
+		return "jump/bus: top=%.2f car_top=%.2f clipped=%s mantled_at=%d on_roof=%s inside=%s" % [top, car_top, clipped, mantled_at, on_roof, inside_foot]
+	return ""
+
 func _road_detail_test() -> String:
 	var p := Vector3(123.4, 0, -56.7)
 	var stable := Streamer.hash01(p, 2) == Streamer.hash01(p, 2) and Streamer.decal_plan(p) == Streamer.decal_plan(p)
@@ -1737,7 +1873,9 @@ func _road_detail_test() -> String:
 				holes += 1
 	var share_ok := patches > 200 and patches < 550 and holes > 60 and holes < 350
 	print("SMOKE ROADDETAIL stable=%s wear_ok=%s patches=%d manholes=%d of 2000 pieces, built in tiles=%d" % [stable, wear_ok, patches, holes, Streamer.decals_built])
-	print("SMOKE LANEPAINT expressway_lane_dashes=%d center_lines=%d (roads stage 6, info)" % [(streamer.lane_dashes if streamer else -1), (streamer.center_lines if streamer else -1)])
+	var rd_err := _road_divider_test()
+	if rd_err != "":
+		return rd_err
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built])
 	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
 	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
@@ -1983,6 +2121,11 @@ func _smoke() -> void:
 	var align_err := _map_align_test()
 	if align_err != "":
 		push_error("SMOKE FAIL: " + align_err)
+		get_tree().quit(1)
+		return
+	var fullmap_err := await _fullmap_ui_test()
+	if fullmap_err != "":
+		push_error("SMOKE FAIL: " + fullmap_err)
 		get_tree().quit(1)
 		return
 	player.global_position = marker.global_position
@@ -2670,6 +2813,11 @@ func _smoke() -> void:
 	var rail_err := await _railing_test()
 	if rail_err != "":
 		print("SMOKE FAIL: " + rail_err)
+		get_tree().quit(1)
+		return
+	var jb_err := await _jump_bus_test()
+	if jb_err != "":
+		print("SMOKE FAIL: " + jb_err)
 		get_tree().quit(1)
 		return
 	print("SMOKE METRO viaduct=%s tris=%d train_at=%s tangara=%s" % [mv != null, mv_tris, (mv.get_node("Train") as Node3D).global_position if mv else Vector3.ZERO, tangara])

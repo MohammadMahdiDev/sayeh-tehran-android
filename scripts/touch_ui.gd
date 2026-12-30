@@ -67,6 +67,7 @@ const TOP_COIN_TEXT := Vector2(196, 24)
 const TOP_REP := Rect2(300, 22, 130, 32)
 const TOP_REP_TEXT := Vector2(336, 24)
 var clock_text := ""
+var hud_shown := false   # 12-30: HUD on (not the title screen); the minimap's clock pill follows it
 var area_lbl: Label   # v9.3: neighbourhood name, fades in and out at the bottom
 var _area_t := 0.0
 var font_b: FontFile
@@ -516,7 +517,10 @@ func show_title(v: bool) -> void:
 	wallet_lbl.visible = not v
 	level_lbl.visible = not v
 	rep_lbl.visible = not v
-	clock_lbl.visible = not v
+	# 12-30: the clock is no longer a HudText label (the minimap canvas sits above it); it is drawn in
+	# the minimap's dark-glass pill. hud_shown tells the minimap whether the HUD (and so the clock) is on.
+	clock_lbl.visible = false
+	hud_shown = not v
 	crosshair.visible = not v
 	gauges.visible = not v
 
@@ -628,7 +632,7 @@ static func _round_rect(verts: PackedVector2Array, cols: PackedColorArray, r: Re
 ## Phase 10g (task 4, part 1): every round button but the mission ones (fire, action) is an icon drawn
 ## in this one mesh, our own simple shapes (nothing copied): no label, so fewer HUD draw calls.
 const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
-const GOLD := Color(0.74, 0.62, 0.40)   # the minimap's matte gold rim (Minimap.C_GOLD)
+const GOLD := Color(0.84, 0.75, 0.56)   # 12-30: brushed champagne gold (Minimap.C_GOLD)
 const ICON_TINT := {"steer_l": Color(1, 1, 1, 0.55), "steer_r": Color(1, 1, 1, 0.55),
 	"gas": Color(0.35, 0.95, 0.55, 0.75), "brake": Color(1.0, 0.38, 0.32, 0.75), "hbrake": Color(1.0, 0.55, 0.30, 0.8), "horn": Color(1.0, 0.85, 0.35, 0.7),
 	"car": Color(0.45, 0.80, 1.0, 0.75), "fire": Color(1.0, 0.62, 0.25, 0.75), "action": Color(0.55, 0.95, 0.90, 0.75)}
@@ -873,8 +877,10 @@ func _process_timed(_d: float) -> void:
 		level_lbl.text = Progress.fa_num(Progress.level())
 		rep_lbl.text = Progress.fa_num(Progress.rep)
 		_bg_sig = -1   # the reputation bar is in the button mesh
-	if clock_lbl and clock_lbl.visible and clock_lbl.text != clock_text:
-		clock_lbl.text = clock_text   # main sets clock_text; written only when the minute changes
+	if map:
+		var ck := clock_text if hud_shown else ""   # 12-30: the clock lives in the minimap's glass pill
+		if map.clock_text != ck:
+			map.clock_text = ck
 	if _area_t > 0.0:
 		_area_t = maxf(_area_t - _d, 0.0)
 		area_lbl.modulate.a = clampf(minf((4.0 - _area_t) / 0.6, _area_t / 0.9), 0.0, 1.0)

@@ -1599,7 +1599,6 @@ func _tutor_begin() -> void:
 func _tutor_tick(delta: float) -> void:
 	if tutor_step < 1:
 		return
-	_tutor_arrow_update()   # H9: every frame, so the ground arrow keeps up with Arash
 	_tutor_t -= delta
 	if _tutor_t > 0.0:
 		return
@@ -1665,33 +1664,13 @@ static func tutor_arrow_mesh() -> ArrayMesh:
 	m.surface_set_material(0, mat)
 	return m
 
+## owner 12-30: «این فلش اضافی ک نشون میده همه ش رو گاک کن کلا» — the gold ground arrow is removed
+## completely (it kept appearing on the road whenever Arash was heading away from the first job / goal).
+## The pulsing button and the objective line still guide the tutorial. Kept as a no-op so the smoke
+## test can still call it and check that no arrow mesh is ever shown.
 func _tutor_arrow_update() -> void:
-	var to := _tutor_target() if tutor_step >= 1 else Vector3.INF
-	if to == Vector3.INF:
-		if tutor_arrow:
-			tutor_arrow.visible = false
-		return
-	if tutor_arrow == null:
-		tutor_arrow = MeshInstance3D.new()
-		tutor_arrow.mesh = tutor_arrow_mesh()
-		tutor_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(tutor_arrow)
-	var base: Vector3 = player.car.global_position if player.car else player.global_position
-	var d := Vector3(to.x - base.x, 0.0, to.z - base.z)
-	if d.length() < 8.0:   # close enough: the mark itself shows the way
+	if tutor_arrow:
 		tutor_arrow.visible = false
-		return
-	d = d.normalized()
-	# owner (build 423): shown only while Arash heads the wrong way (more than ~35 degrees off), smaller
-	var fwd := -player.cam.global_transform.basis.z
-	var f2 := Vector2(fwd.x, fwd.z)
-	if f2.length() > 0.01 and f2.normalized().dot(Vector2(d.x, d.z)) > 0.82:
-		tutor_arrow.visible = false
-		return
-	var ahead := 6.0 if player.car else 2.5
-	tutor_arrow.visible = true
-	tutor_arrow.global_transform = Transform3D(Basis.looking_at(d, Vector3.UP), base + d * ahead + Vector3(0, 0.12, 0))
-	tutor_arrow.scale = Vector3.ONE * (1.0 if player.car else 0.65)
 
 func _process_timed(delta: float) -> void:
 	_dynamic_scale(delta)

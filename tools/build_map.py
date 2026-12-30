@@ -75,19 +75,22 @@ def deck_level(tags):
 
 
 def road_source():
-    """(class, width, name, [(x, z), ...], deck level) for every road, from the real data when it is there."""
+    """(class, width, name, [(x, z), ...], deck level, oneway) for every road, from the real data when it is there.
+    oneway (12-30): 1 when the OSM way is a one-way carriageway (tags oneway), 0 for a two-way road. OSM draws a
+    divided highway as two one-way ways, so the road paint needs this flag (no yellow centre on a carriageway)."""
     if os.path.exists(FULL):
         for osm_id, hw, name, tags, flat in json.load(open(FULL, encoding="utf-8"))["ways"]:
             cls = "link" if hw.endswith("_link") else hw
             if cls not in WIDTH:
                 continue
             tun = tags.get("tunnel") not in (None, "", "no")
-            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], -1 if tun else deck_level(tags)
+            ow = 0 if str(tags.get("oneway", 0)).lower() in ("0", "no", "false", "none", "") else 1
+            yield cls, road_width(cls, tags), name or "", [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], -1 if tun else deck_level(tags), ow
         return
     for f in json.load(open("tools/data/tehran-roads.geojson", encoding="utf-8"))["features"]:
         cls = f["properties"].get("class", "secondary")
         yield cls, WIDTH.get(cls, 10.0), f["properties"].get("name_fa", "") or "", \
-            [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]], 0
+            [(c[0] * S, c[1] * S) for c in f["geometry"]["coordinates"]], 0, 0
 
 
 def ring_point(a, grow):
@@ -242,7 +245,7 @@ def main():
     stubs = []   # (x, z) where a real road was cut by the square's ellipse
     deck_src = []   # roads stage 4a: [class, width, level, line index] of each bridge run
     tunnel_src = [] # roads stage 4d: line index of each tunnel run (kept on the ground, signed)
-    for cls, w_road, name, pts, lvl in road_source():
+    for cls, w_road, name, pts, lvl, ow in road_source():
         for run in clip_line(pts, lambda x, z: in_box(x, z, 6.0)):
             for end in (run[0], run[-1]):
                 if not in_box(end[0], end[1], 8.0) and cls != "secondary":
@@ -255,7 +258,7 @@ def main():
                     deck_src.append([cls, w_road, lvl, len(lines)])
                 elif lvl < 0 and len(r2) > 1:
                     tunnel_src.append(len(lines))
-                lines.append([cls, w_road, name, [(round(x, 1), round(z, 1)) for x, z in r2]])
+                lines.append([cls, w_road, name, [(round(x, 1), round(z, 1)) for x, z in r2], ow])
 
     # ---- the hand-built square as graph geometry: ring centre line and the four avenues
     avenue_ends = []
@@ -277,16 +280,16 @@ def main():
         if any(math.dist(st, u) < 30.0 for u in used):
             u = min(used, key=lambda u: math.dist(st, u))
             if math.dist(st, u) > 1.0:
-                links.append(["link", WIDTH["link"], "", [st, u]])
+                links.append(["link", WIDTH["link"], "", [st, u], 0])
             continue
         used.append(st)
         e = min(avenue_ends, key=lambda e: math.dist(st, e))
-        links.append(["link", WIDTH["link"], "", [st, (round(e[0], 1), round(e[1], 1))]])
+        links.append(["link", WIDTH["link"], "", [st, (round(e[0], 1), round(e[1], 1))], 0])
     lines += links
 
     # ---- road segments, split where they cross, for the graph and the building test
     segs = []
-    for li, (cls, w, name, pts) in enumerate(lines):
+    for li, (cls, w, name, pts, ow) in enumerate(lines):
         for i in range(len(pts) - 1):
             segs.append([pts[i], pts[i + 1], w, li])
     cell = 60.0
@@ -448,7 +451,7 @@ def main():
         blds.append([round(cx, 1), round(cz, 1), round(w, 1), round(d, 1), round(h, 1), round(yaw, 3), rng.randrange(8)])
         return True
 
-    for (cls, w0, name, pts) in lines:
+    for (cls, w0, name, pts, ow) in lines:
         if cls == "link":
             continue
         rows = 2 if cls in ("motorway", "trunk", "primary") else 1
@@ -523,17 +526,17 @@ def main():
     def tkey(x, z):
         return int(math.floor(x / TILE)), int(math.floor(z / TILE))
 
-    for (cls, w, name, pts) in lines:
+    for (cls, w, name, pts, ow) in lines:
         cur, ck = [pts[0]], None
         for i in range(len(pts) - 1):
             m = ((pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2)
             k = tkey(*m)
             if ck is not None and k != ck:
-                tiles.setdefault(ck, {"roads": [], "bld": []})["roads"].append([CLASSES.index(cls), w, [c for p in cur for c in p], name])
+                tiles.setdefault(ck, {"roads": [], "bld": []})["roads"].append([CLASSES.index(cls), w, [c for p in cur for c in p], name, ow])
                 cur = [pts[i]]
             ck = k
             cur.append(pts[i + 1])
-        tiles.setdefault(ck, {"roads": [], "bld": []})["roads"].append([CLASSES.index(cls), w, [c for p in cur for c in p], name])
+        tiles.setdefault(ck, {"roads": [], "bld": []})["roads"].append([CLASSES.index(cls), w, [c for p in cur for c in p], name, ow])
     decks = make_decks(deck_src, lines)
     for dk in decks:
         f = dk[2]
@@ -576,7 +579,7 @@ def main():
 
     # ---- road labels for the full map: each named road once, at the middle of its longest run
     best = {}
-    for (cls, w, name, pts) in lines:
+    for (cls, w, name, pts, ow) in lines:
         if not name or cls == "secondary" or name.startswith("کنارگذر"):
             continue
         L = sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
@@ -587,7 +590,7 @@ def main():
 
     # ---- mission points
     def named(sub):
-        return [pts for (cls, w, name, pts) in lines if sub in name]
+        return [pts for (cls, w, name, pts, ow) in lines if sub in name]
     saeedi = [p for l in named("بزرگراه آیت الله سعیدی") for p in l]
     azadegan = [p for l in named("آزادگان") for p in l]
     # The data has no crossing of Saeedi and Azadegan inside the box (Saeedi ends 1.4 km real north of

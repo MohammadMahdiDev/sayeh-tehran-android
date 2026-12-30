@@ -133,7 +133,7 @@ def main():
                 if ok and not (fp & tight):
                     occ.update(fp)
                     tight.update(fp)
-                    new_r.append([4, AW, [round(x0, 1), round(z0, 1), round(x1, 1), round(z1, 1)], "کوچه"])
+                    new_r.append([4, AW, [round(x0, 1), round(z0, 1), round(x1, 1), round(z1, 1)], "کوچه", 0])   # 12-30: one-way flag 0 (two-way alley)
                     # houses on both sides of the alley, facing it
                     yaw_h = math.atan2(-(nz * side), nx * side)   # box x axis along the alley
                     for s2 in (-1.0, 1.0):

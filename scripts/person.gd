@@ -639,12 +639,17 @@ func animate(delta: float, amount: float, aiming := false) -> void:
 		_pose_sit()
 	elif stand_w > 0.0:
 		_pose_stand()
+	# 12-30 (owner: «اگر نیاز به دست داره دستش رو بگیره و بره بالا»): both arms reach up to grab a vehicle
+	# edge and pull him onto the roof while he mantles (Player._mantle_step drives mantle_w).
+	if mantle_w > 0.0:
+		_pose_mantle()
 
 # ---- sitting (v9.3): Arash has only walk/run clips, so the seated pose is made here on top of the idle
 # pose: thighs swing forward to the horizontal, shins hang down from the knee, the upper body leans
 # forward by `lean_w` (ducking under the door frame). No external animation is used.
 var sit_w := 0.0
 var lean_w := 0.0
+var mantle_w := 0.0   # 0..1 arms raised for the ledge-grab / mantle climb
 ## v9.5 gate B: astride a motorbike: knees apart round the tank, thighs down along it
 var straddle := 0.0
 var _to_person := Basis()
@@ -697,6 +702,30 @@ func _pose_stand() -> void:
 		var foot_g := knee_g * skel.get_bone_pose(foot)
 		var cur2 := (foot_g.origin - knee_g.origin).normalized()
 		_turn(knee, up_g, Quaternion(cur2, want), stand_w)
+
+## Mantle: both arms reach up and forward (hands on the vehicle edge/roof) while the hoist runs.
+func _pose_mantle() -> void:
+	var inv := _skel_basis().inverse()
+	var up := (inv * Vector3(0, 1, 0)).normalized()
+	var fwd := (inv * Vector3(0, 0, -1)).normalized()
+	var right := (inv * Vector3(1, 0, 0)).normalized()
+	for side in ["Left", "Right"]:
+		var arm_b := skel.find_bone(side + "Arm")
+		var fore_b := skel.find_bone(side + "ForeArm")
+		var hand_b := skel.find_bone(side + "Hand")
+		if arm_b < 0 or fore_b < 0 or hand_b < 0:
+			continue
+		var sgn := 1.0 if side == "Right" else -1.0
+		var par_g := skel.get_bone_global_pose(skel.get_bone_parent(arm_b))
+		var arm_g := par_g * skel.get_bone_pose(arm_b)
+		var fore_g := arm_g * skel.get_bone_pose(fore_b)
+		var cur := (fore_g.origin - arm_g.origin).normalized()
+		var q1 := Quaternion(cur, (up * 0.80 + fwd * 0.56 + right * (0.14 * sgn)).normalized())
+		arm_g = _turn(arm_b, par_g, q1, mantle_w)
+		fore_g = arm_g * skel.get_bone_pose(fore_b)
+		var hand_g := fore_g * skel.get_bone_pose(hand_b)
+		var cur2 := (hand_g.origin - fore_g.origin).normalized()
+		_turn(fore_b, arm_g, Quaternion(cur2, (up * 0.93 + fwd * 0.22 - right * (0.06 * sgn)).normalized()), mantle_w)
 
 func _pose_sit() -> void:
 	var inv := _skel_basis().inverse()

@@ -13,6 +13,8 @@ extends Node3D
 const LANE_W := 3.3
 var lane_dashes := 0
 var center_lines := 0   # solid double yellow centre dividers painted (smoke)
+var express_centres := 0   # yellow centre painted on an expressway class (must stay 0, smoke)
+var oneway_lane_roads := 0   # one-way carriageways painted with dashed lane dividers only (smoke)
 const DIR := "res://assets/map/"
 const LOAD_M := 900.0
 const FREE_M := 1200.0
@@ -652,7 +654,7 @@ func _roads(j: Dictionary) -> bool:
 			continue
 		var d := dv / L
 		var side := Vector3(-d.z, 0, d.x)
-		var py := y + 0.004
+		var py := y + 0.012   # 12-30: well above the asphalt (was 4 mm, z-fighting at distance)
 		_road_decal(j, a, d, side, L, hw, y, ri)   # E4
 		# edge lines in 4 m pieces
 		var k := 0.0
@@ -696,32 +698,37 @@ func _roads(j: Dictionary) -> bool:
 						j["n_paint"] += 5
 				kk = kk1
 			j["kerb_run"] = fposmod(j.get("kerb_run", 0.0) + L, 4.0)
-		# Lane markings (owner 12-30: «خطوط اتوبانا و خیابونا اصولی نیست»): a solid double yellow centre
-		# divider between the two directions on expressways and 4+-lane main roads, and evenly spaced
-		# dashed white dividers between the lanes of each direction (3 m on / 5 m off). The lane count
-		# comes from the width (build_map: lanes x 3.3 m + 1 m); odd counts (one-way carriageways) get
-		# only lane dividers. Same paint mesh, no extra draw call.
+		# Lane markings (owner 12-30: «دو طرفه بودن خیابان‌ها هنوز مشکل دارن» + «خط نذار وسط اتوبان»):
+		# the real OSM oneway flag (build_map: 5th value of a tile road) decides. A one-way carriageway
+		# (every expressway, and each half of a divided boulevard) gets NO centre line at all, only white
+		# dashed dividers between its lanes. A two-way city street gets a solid yellow centre divider
+		# (double on 4+ lanes). Alleys (hw < 3.8) get none. Same paint mesh, no extra draw call.
 		if hw >= 3.8:
-			var nl := clampi(roundi((hw * 2.0 - 1.0) / LANE_W), 2, 10)
-			var solid_centre: bool = nl % 2 == 0 and (cls <= 1 or nl >= 4)
-			if solid_centre and not _crossing(j, a + d * (L * 0.5), ri, d):
+			var nl0 := clampi(roundi((hw * 2.0 - 1.0) / LANE_W), 2, 10)
+			var ow: int = int(r[4]) if r.size() > 4 else (1 if nl0 % 2 == 1 else 0)
+			var lp := lane_plan(cls, hw, ow)
+			var two_way: bool = ow == 0
+			if lp["centre"] != "" and not _crossing(j, a + d * (L * 0.5), ri, d):
 				var clear := true
 				for t: float in [0.0, 0.5, 1.0]:
 					if _on_other_asphalt(j, a + d * (L * t), ri):
 						clear = false
 						break
 				if clear:
-					for o2: float in [-0.16, 0.16]:
-						var ov2: Vector3 = side * o2
-						_paint_quad(j, a + ov2, p + ov2, 0.075, py, worn(PAINT_YELLOW, a + d * (L * 0.5) + ov2))
+					if lp["centre"] == "double":
+						for o2: float in [-0.16, 0.16]:
+							var ov2: Vector3 = side * o2
+							_paint_quad(j, a + ov2, p + ov2, 0.10, py, worn(PAINT_YELLOW, a + d * (L * 0.5) + ov2))
+							j["n_paint"] += 1
+					else:
+						_paint_quad(j, a, p, 0.14, py, worn(PAINT_YELLOW, a + d * (L * 0.5)))
 						j["n_paint"] += 1
 					center_lines += 1
-			var offs: Array = []
-			for lk in range(1, nl):
-				var o3 := (float(lk) - nl * 0.5) * LANE_W
-				if solid_centre and absf(o3) < 0.1:
-					continue   # the centre already has the solid divider
-				offs.append(o3)
+					if cls <= 1:
+						express_centres += 1
+			var offs: Array = lp["offs"]
+			if offs.size() > 0 and not two_way:
+				oneway_lane_roads += 1
 			var s: float = j["dash"]
 			while s < L:
 				var e := minf(s + 3.0, L)
@@ -738,6 +745,27 @@ func _roads(j: Dictionary) -> bool:
 				s += 8.0
 			j["dash"] = s - L
 	return j["road_i"] >= roads.size()
+
+## Lane-marking plan for one tile road piece (12-30): nl lane count from the width, centre = "" (none),
+## "single" or "double" solid yellow (two-way streets only: 1 line on 2-3 lanes, 2 on 4+), offs = offsets
+## (metres from the centre, signed) of the white dashed lane dividers. A one-way carriageway (ow == 1: every
+## expressway and each half of a divided boulevard) has no centre line, only its lane dividers. Alleys
+## (width < 7.6 m) get no paint at all.
+static func lane_plan(cls: int, hw: float, ow: int) -> Dictionary:
+	var nl := clampi(roundi((hw * 2.0 - 1.0) / LANE_W), 2, 10)
+	if hw < 3.8:
+		return {"nl": nl, "centre": "", "offs": []}
+	var two_way: bool = ow == 0
+	var centre := ""
+	if two_way:
+		centre = "double" if nl >= 4 else "single"
+	var offs: Array = []
+	for lk in range(1, nl):
+		var o3 := (float(lk) - nl * 0.5) * LANE_W
+		if two_way and absf(o3) < 0.1:
+			continue   # the centre is the solid yellow divider
+		offs.append(o3)
+	return {"nl": nl, "centre": centre, "offs": offs}
 
 ## B3: the road's points with extra points every ROAD_PIECE_M along long segments (flag 1 = inserted).
 func _road_pieces(j: Dictionary, pts: Array) -> void:
@@ -770,7 +798,7 @@ func _junction_paint(j: Dictionary, key: String, hw: float, y: float) -> void:
 	var d := Vector3(m[1].x, 0, m[1].y)     # from the junction into this road
 	var s: float = m[2]
 	var side := Vector3(-d.z, 0, d.x)
-	var py := y + 0.005
+	var py := y + 0.014
 	# zebra: 0.5 m bars every 1 m across the road, 3 m long, from 0.8 m past the crossing asphalt
 	var w := -hw + 0.6
 	while w < hw - 0.6:

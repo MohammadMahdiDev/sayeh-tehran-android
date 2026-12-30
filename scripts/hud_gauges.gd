@@ -8,7 +8,7 @@ extends Control
 ## draw_mesh (no font texture, no StyleBox), so the whole of it is a single canvas draw call. The mesh is
 ## rebuilt only when the shown heading (whole degrees) or the shown speed (whole km/h) changes.
 
-const C_GOLD := Color(0.74, 0.62, 0.40)
+const C_GOLD := Color(0.84, 0.75, 0.56)   # 12-30: brushed champagne gold (Minimap.C_GOLD)
 const C_DARK := Color(0.04, 0.05, 0.07, 0.62)
 const C_BLUE := Color(0.20, 0.62, 1.0)
 const C_RED := Color(0.95, 0.22, 0.20)

@@ -24,6 +24,20 @@ const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 
 var _jump_req := false
 var air_w := 0.0         # tuck pose in the air (knees up), made from the sit pose
 
+## 12-30 (owner: «پرش باید جوری باشه ک اگه نیاز به دست داشته باشه دستش رو بگیره و بره بالا»): jumping into
+## the side or rear of a vehicle whose roof edge is within arm reach starts a short hoist: the hands grab
+## the edge (arms raised), he rises first, then glides over the edge onto the roof. No physics while
+## mantling (position is driven directly), so he can never slide into the car body.
+const MANTLE_REACH := 2.5   # highest roof edge above the feet both hands can reach (m)
+const MANTLE_MIN := 0.35    # lower edges are just stepped/walked onto
+const MANTLE_PAD := 0.42    # metres kept inside the roof footprint (never lands on the corner edge)
+var _mantle_on := false
+var _mantle_t := 0.0
+var _mantle_dur := 0.4
+var _mantle_from := Vector3.ZERO
+var _mantle_to := Vector3.ZERO
+var mantles := 0            # smoke: climbs completed
+
 ## v9.4 jump button: only on foot, on the ground and not getting in or out of a car.
 func jump() -> void:
 	if car == null and busy <= 0.0 and not talking and is_on_floor():
@@ -69,6 +83,9 @@ func setup(p_ui: TouchUI) -> void:
 	arm.add_child(cam)
 
 func _physics_process_timed(delta: float) -> void:
+	if _mantle_on:
+		_mantle_step(delta)
+		return
 	if down_t > 0.0:
 		_hv = Vector3.ZERO
 		_down(delta)
@@ -153,6 +170,9 @@ func _physics_process_timed(delta: float) -> void:
 			velocity.y -= GRAVITY * delta
 		_jump_req = false
 		move_and_slide()
+		if not is_on_floor() and _try_mantle():
+			_mantle_step(0.0)
+			return
 		var grounded := is_on_floor()
 		# Azadi plaza podium (0.8 m, |x|<34, |z|<44 around the tower): walk on its top, not through it
 		# (phone test: the player sank to the waist there). Tower base sits at the origin.
@@ -213,6 +233,79 @@ func _physics_process_timed(delta: float) -> void:
 	elif cam.h_offset != 0.0 or cam.v_offset != 0.0:
 		cam.h_offset = 0.0
 		cam.v_offset = 0.0
+
+## 12-30: airborne against a vehicle and pressing into it: grab its roof edge and hoist when the edge is
+## within arm reach (a car roof, a van, the rear/side of a bus). Too high or not pushing: stays blocked
+## outside (normal collision). Deterministic: reads the slide collision of this frame.
+func _try_mantle() -> bool:
+	if _mantle_on or is_on_floor() or velocity.y > 6.0:
+		return false
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		var b := c.get_collider()
+		if not (b is Car):
+			continue
+		var car := b as Car
+		if (car.collision_layer & 2) == 0 or car.collision_layer == 0:
+			continue
+		var n := c.get_normal()
+		n.y = 0.0
+		if n.length_squared() < 0.01:
+			continue   # floor/roof contact, not a wall
+		n = n.normalized()
+		var inward := -n
+		if Vector2(_hv.x, _hv.z).dot(Vector2(inward.x, inward.z)) < 0.5:
+			continue   # not pressing into the car
+		var top := car.top_y()
+		var rise := top - global_position.y
+		if rise < MANTLE_MIN or rise > MANTLE_REACH:
+			continue
+		# landing spot: a little past the wall contact, clamped safely inside the roof footprint
+		var hit := c.get_position()
+		var spot := Vector3(hit.x + inward.x * (0.3 + 0.5), top + 0.02, hit.z + inward.z * (0.3 + 0.5))
+		var loc := car.global_transform.affine_inverse() * spot
+		loc.x = clampf(loc.x, -(car.half_w - MANTLE_PAD), car.half_w - MANTLE_PAD)
+		loc.z = clampf(loc.z, -(car.half_l - MANTLE_PAD), car.half_l - MANTLE_PAD)
+		spot = car.global_transform * loc
+		spot.y = top + 0.02
+		yaw = atan2(-inward.x, -inward.z)   # face the car, hands on its edge
+		body.rotation.y = yaw
+		_mantle_from = global_position
+		_mantle_to = spot
+		_mantle_t = 0.0
+		_mantle_dur = clampf(0.30 + 0.12 * rise, 0.32, 0.55)
+		_mantle_on = true
+		velocity = Vector3.ZERO
+		_hv = Vector3.ZERO
+		air_w = 0.0
+		body.sit_w = 0.0
+		body.mantle_w = 0.01
+		return true
+	return false
+
+func _mantle_step(delta: float) -> void:
+	_mantle_t = minf(_mantle_t + delta, _mantle_dur)
+	var k := _mantle_t / _mantle_dur
+	# hands plant first: the rise leads the glide onto the roof
+	var ky := 1.0 - pow(1.0 - clampf(k / 0.7, 0.0, 1.0), 2.0)
+	var kx := clampf((k - 0.42) / 0.58, 0.0, 1.0)
+	kx = kx * kx * (3.0 - 2.0 * kx)
+	var p := _mantle_from
+	p.y = lerpf(_mantle_from.y, _mantle_to.y, ky)
+	p.x = lerpf(_mantle_from.x, _mantle_to.x, kx)
+	p.z = lerpf(_mantle_from.z, _mantle_to.z, kx)
+	global_position = p
+	velocity = Vector3.ZERO
+	body.mantle_w = sin(k * PI)
+	body.animate(delta, 0.0, false)
+	rig.global_position = global_position + Vector3(0, 1.65, 0) + Basis(Vector3.UP, yaw) * Vector3(0.45, 0, 0)
+	arm.spring_length = lerpf(arm.spring_length, 4.2, clampf(delta * 3.0, 0.0, 1.0))
+	if _mantle_t >= _mantle_dur:
+		_mantle_on = false
+		body.mantle_w = 0.0
+		global_position = _mantle_to
+		velocity = Vector3.ZERO
+		mantles += 1
 
 var shake := 0.0
 var shake_dir := Vector2(1, 0.4)   # owner 12-30: screen direction of the last hit's push
