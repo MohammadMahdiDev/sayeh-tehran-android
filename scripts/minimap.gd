@@ -473,7 +473,7 @@ func _draw_overlay() -> void:
 			t_long.append(c + tv * (R + 6.0)); t_long.append(c + tv * (R + 10.2))
 		else:
 			t_short.append(c + tv * (R + 8.0)); t_short.append(c + tv * (R + 10.2))
-			t_col.append(Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38)); t_col.append(Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38))
+			t_col.append(Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.38))   # draw_multiline_colors: one colour per line
 	if t_long.size() > 0:
 		_cv.draw_multiline(t_long, Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.85), 1.9, true)
 	if t_short.size() > 0:

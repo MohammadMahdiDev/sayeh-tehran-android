@@ -538,12 +538,13 @@ const AREA_H := 60.0
 const AREA_GAP := 12.0
 func _place_area() -> void:
 	var sz := root.size if root and root.size.y > 1.0 else get_viewport().get_visible_rect().size
+	var h := maxf(AREA_H, area_lbl.get_combined_minimum_size().y)   # a 40 px font with its outline is taller than 60 px
 	var y := sz.y * 0.80
 	if gauges and gauges.in_car:
 		var s := lerpf(1.0, btn_scale, 0.6)
-		y = minf(y, gauges.dial_center().y - HudGauges.DIAL_R * s - AREA_GAP - AREA_H)
+		y = minf(y, gauges.dial_center().y - HudGauges.DIAL_R * s - AREA_GAP - h)
 	area_lbl.offset_top = y
-	area_lbl.offset_bottom = y + AREA_H
+	area_lbl.offset_bottom = y + h
 
 ## v9.5 A: one mesh for all the backgrounds (fill and border of every visible button, vertex colours):
 ## a StyleBox each cost one draw call per button (run 116: 8 in the car), the mesh costs one.
