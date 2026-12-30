@@ -2871,11 +2871,6 @@ func _give_way(c: Car, t: Car, fwd: Vector3) -> float:
 		# both waiting for each other: when t only stands behind c (not giving way itself) c goes; when both
 		# give way, the lower instance id goes
 		c_first = not t.yielding or c.get_instance_id() < t.get_instance_id()
-	# Roads (2026-12-30, Azadi mouths: yield_steps ~9000, waits of 20-25 s where four links meet): three or
-	# more cars could each give way to the next in a ring, which the pair rule above never breaks. When t
-	# stands and gives way itself (to anyone), the car that has waited longer goes (ties: lower id).
-	if not c_first and c.yield_t > 3.0 and absf(t.speed) < 0.5 and t.yielding:
-		c_first = c.yield_t > t.yield_t + 0.5 or (absf(c.yield_t - t.yield_t) <= 0.5 and c.get_instance_id() < t.get_instance_id())
 	if c_first:
 		return -1.0
 	# stop about 4 m short of the meeting point: Car._traffic stops QUEUE_GAP short of a lead's distance
