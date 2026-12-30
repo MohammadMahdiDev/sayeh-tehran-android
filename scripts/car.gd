@@ -1017,9 +1017,21 @@ func _knocked(delta: float) -> bool:
 ## Roads stage 4b (2026-12-30): the player's car rides the bridge decks (Streamer.deck_y); off the side
 ## of a deck it falls back to the ground road. Traffic stays on the ground for now.
 var _fall_v := 0.0
+var _pitch := 0.0   # roads 4h: nose up or down on a ramp (radians, on the body only)
 func _deck_height(delta: float) -> float:
 	var cur := global_position.y
-	var want := Streamer.deck_y(global_position, -global_transform.basis.z, cur)
+	var fwd := -global_transform.basis.z
+	var want := Streamer.deck_y(global_position, fwd, cur)
+	var pitch_to := 0.0
+	if want >= 0.0:
+		# roads 4h: the body follows the ramp's slope (deck 2 m ahead and behind)
+		var ya := Streamer.deck_y(global_position + fwd * 2.0, fwd, want)
+		var yb := Streamer.deck_y(global_position - fwd * 2.0, fwd, want)
+		if ya >= 0.0 and yb >= 0.0:
+			pitch_to = atan2(ya - yb, 4.0)
+	_pitch = move_toward(_pitch, pitch_to, delta * 0.6)
+	if visual and _jolt == Vector2.ZERO:
+		visual.rotation.x = _pitch
 	if want >= 0.0:
 		_fall_v = 0.0
 		return want
@@ -1534,7 +1546,7 @@ func _jolt_step(delta: float) -> void:
 		_jolt = Vector2.ZERO
 		_jolt_v = Vector2.ZERO
 	if visual:
-		visual.rotation.x = _jolt.x
+		visual.rotation.x = _jolt.x + _pitch
 		visual.rotation.z = _jolt.y
 
 ## Relative mass from the footprint (a motorbike about a quarter of a saloon, a van heavier).
