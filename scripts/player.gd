@@ -20,7 +20,7 @@ const CLIP_WALK := 1.45
 const CLIP_RUN := 3.9
 const GRAVITY := 20.0
 const SPRINT := 7.6      # v9.4: held sprint button (GTA style), the run clip played faster
-const JUMP_V := 5.4      # take-off speed: about 0.7 m high, 0.55 s in the air
+const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 1.2 m high, 0.7 s in the air)
 var _jump_req := false
 var air_w := 0.0         # tuck pose in the air (knees up), made from the sit pose
 

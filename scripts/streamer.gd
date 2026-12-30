@@ -435,6 +435,11 @@ func _step(sync: bool) -> bool:
 					range_walk_ms = maxf(range_walk_ms, (Time.get_ticks_usec() - t_r) / 1000.0)
 				if not baked.has(j["file"]) and not _bake_q.has(j["file"]):
 					_bake_q.append(j["file"])
+				# owner's map report (12-30): a road that crosses a tile edge belongs to one tile only, so a
+				# neighbour baked before this tile was ready lacks it; bake those neighbours again
+				for nf in _neighbour_files(j["file"]):
+					if baked.has(nf) and not _bake_q.has(nf) and tiles.has(nf) and tiles[nf]["state"] == "ready":
+						_bake_q.append(nf)
 				_job = {}
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	if ms > slowest_step_ms:
@@ -2098,6 +2103,7 @@ func _bake_step() -> void:
 	if _bake_vp == null:
 		_bake_vp = SubViewport.new()
 		_bake_vp.size = Vector2i(BAKE_PX, BAKE_PX)
+		_bake_vp.transparent_bg = true   # empty ground shows the whole-map image under the tile
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_bake_vp.msaa_3d = Viewport.MSAA_DISABLED
 		_bake_vp.positional_shadow_atlas_size = 0
@@ -2108,8 +2114,7 @@ func _bake_step() -> void:
 		_bake_cam.far = 1000.0
 		_bake_cam.cull_mask = MAP_LAYER
 		var env := Environment.new()
-		env.background_mode = Environment.BG_COLOR
-		env.background_color = MAP_BG
+		env.background_mode = Environment.BG_CLEAR_COLOR
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.ambient_light_color = Color.WHITE
 		_bake_cam.environment = env
@@ -2130,11 +2135,20 @@ func _bake_step() -> void:
 		return
 	var img := _bake_vp.get_texture().get_image()
 	if img != null and not img.is_empty():
-		img.convert(Image.FORMAT_RGB8)
+		img.convert(Image.FORMAT_RGBA8)
 		var r: Array = _tile_rect(_bake_file)
 		baked[_bake_file] = {"tex": ImageTexture.create_from_image(img), "rect": Rect2(r[0], r[1], r[2] - r[0], r[3] - r[1])}
 		bake_count += 1
 	_bake_file = ""
+
+## The four tiles that share an edge with tile `file` (t_<x>_<z>.json).
+static func _neighbour_files(file: String) -> Array:
+	var p := file.trim_prefix("t_").trim_suffix(".json").split("_")
+	if p.size() != 2:
+		return []
+	var x := int(p[0])
+	var z := int(p[1])
+	return ["t_%d_%d.json" % [x - 1, z], "t_%d_%d.json" % [x + 1, z], "t_%d_%d.json" % [x, z - 1], "t_%d_%d.json" % [x, z + 1]]
 
 func _tile_rect(file: String) -> Array:
 	for t in index["tiles"]:
