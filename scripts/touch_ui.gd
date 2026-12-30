@@ -233,7 +233,7 @@ func _ready() -> void:
 	area_lbl.modulate.a = 0.0
 	root.add_child(area_lbl)
 	_add_button("fire", "شلیک", Vector2(-150, -150), 120)
-	_add_button("action", "شناسایی", Vector2(-300, -110), 96)
+	_add_button("action", "شناسایی", Vector2(-130, -300), 96)   # 12-30: above the sprint button (the runner took its place)
 	_add_button("car", "سوار شو", Vector2(-150, -300), 96)
 	# Phase 8c: driving controls are drawn icons (arrows, pedals, horn) in the shared button mesh
 	_add_button("steer_l", "", Vector2(115, -115), 150, true, 0.0, 0.32)
@@ -252,6 +252,7 @@ func _ready() -> void:
 	# v9.4 on foot, GTA style: jump above the fire button's left, sprint held under the thumb
 	_add_button("jump", "پرش", Vector2(-270, -250), 92)
 	_add_button("sprint", "دویدن", Vector2(-120, -130), 130)   # owner's layout: the big button under the thumb
+	_add_button("dash", "تند", Vector2(-330, -115), 92)   # owner's layout: the runner, faster than sprint
 	_add_button("double_tip", "دو برابر\nانعام", Vector2(-150, -430), 96)   # H10 (b): only while Store is on
 	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
 	buttons["tskip"].visible = false
@@ -322,6 +323,7 @@ func set_drive_mode(v: bool) -> void:
 	buttons["fire"].visible = not v and fire_allowed
 	buttons["jump"].visible = not v
 	buttons["sprint"].visible = not v
+	buttons["dash"].visible = not v
 	if joy_draw:
 		joy_draw.queue_redraw()
 	if specs.has("car"):
@@ -627,7 +629,7 @@ static func _round_rect(verts: PackedVector2Array, cols: PackedColorArray, r: Re
 
 ## Phase 10g (task 4, part 1): every round button but the mission ones (fire, action) is an icon drawn
 ## in this one mesh, our own simple shapes (nothing copied): no label, so fewer HUD draw calls.
-const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
+const ICONS := ["steer_l", "steer_r", "gas", "brake", "hbrake", "horn", "jump", "sprint", "dash", "cam", "reset", "settings", "radio", "car", "fire", "action", "map", "pause", "tools"]
 const GOLD := Color(0.74, 0.62, 0.40)   # the minimap's matte gold rim (Minimap.C_GOLD)
 const ICON_TINT := {"steer_l": Color(1, 1, 1, 0.55), "steer_r": Color(1, 1, 1, 0.55),
 	"gas": Color(0.35, 0.95, 0.55, 0.75), "brake": Color(1.0, 0.38, 0.32, 0.75), "hbrake": Color(1.0, 0.55, 0.30, 0.8), "horn": Color(1.0, 0.85, 0.35, 0.7),
@@ -649,6 +651,11 @@ static func _disc(verts: PackedVector2Array, cols: PackedColorArray, c: Vector2,
 		_tri(verts, cols, c, c + Vector2(cos(t0), sin(t0)) * r, c + Vector2(cos(t1), sin(t1)) * r, col)
 
 ## Icon glyphs as triangles in the same mesh as the backgrounds (no extra draw call).
+static func _bar(verts: PackedVector2Array, cols: PackedColorArray, a: Vector2, b: Vector2, w: float, col: Color) -> void:
+	var n := (b - a).orthogonal().normalized() * w
+	_tri(verts, cols, a - n, b - n, b + n, col)
+	_tri(verts, cols, a - n, b + n, a + n, col)
+
 static func _tri(verts: PackedVector2Array, cols: PackedColorArray, a: Vector2, b: Vector2, c: Vector2, col: Color) -> void:
 	verts.append(a); verts.append(b); verts.append(c)
 	cols.append(col); cols.append(col); cols.append(col)
@@ -745,6 +752,15 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 				_tri(verts, cols, top, tip - Vector2(t * 1.6, 0), top - Vector2(t * 1.6, 0), a)
 				_tri(verts, cols, tip, bot, bot - Vector2(t * 1.6, 0), a)
 				_tri(verts, cols, tip, bot - Vector2(t * 1.6, 0), tip - Vector2(t * 1.6, 0), a)
+		"dash":
+			# a running figure leaning forward: head, body, arms and legs as bars (our own shape)
+			_disc(verts, cols, c + Vector2(s * 0.08, -s * 0.24), s * 0.06, col, 10)
+			_bar(verts, cols, c + Vector2(s * 0.04, -s * 0.15), c + Vector2(-s * 0.04, s * 0.04), s * 0.045, col)
+			_bar(verts, cols, c + Vector2(s * 0.02, -s * 0.10), c + Vector2(s * 0.18, -s * 0.02), s * 0.03, col)
+			_bar(verts, cols, c + Vector2(s * 0.02, -s * 0.10), c + Vector2(-s * 0.14, -s * 0.06), s * 0.03, col)
+			_bar(verts, cols, c + Vector2(-s * 0.04, s * 0.04), c + Vector2(s * 0.12, s * 0.12), s * 0.035, col)
+			_bar(verts, cols, c + Vector2(s * 0.12, s * 0.12), c + Vector2(s * 0.10, s * 0.26), s * 0.035, col)
+			_bar(verts, cols, c + Vector2(-s * 0.04, s * 0.04), c + Vector2(-s * 0.18, s * 0.18), s * 0.035, col)
 		"cam":
 			# a camera: body, lens ring, viewfinder bump
 			_quad(verts, cols, Rect2(c + Vector2(-s * 0.26, -s * 0.13), Vector2(s * 0.52, s * 0.32)), Color(col.r, col.g, col.b, col.a * 0.35))

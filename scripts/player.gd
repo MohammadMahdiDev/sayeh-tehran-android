@@ -19,6 +19,7 @@ const RUN := 5.2
 const CLIP_WALK := 1.45
 const CLIP_RUN := 3.9
 const GRAVITY := 20.0
+const DASH := 9.6       # owner 12-30: the runner button runs faster than the sprint button
 const SPRINT := 7.6      # v9.4: held sprint button (GTA style), the run clip played faster
 const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 1.2 m high, 0.7 s in the air)
 var _jump_req := false
@@ -141,6 +142,9 @@ func _physics_process_timed(delta: float) -> void:
 		var spd := WALK * clampf(amount / 0.6, 0.45, 1.0) if amount < 0.75 else RUN
 		if sprinting:
 			spd = SPRINT
+		if ui != null and ui.is_held("dash") and amount > 0.12 and not talking:
+			sprinting = true
+			spd = DASH
 		# review stage 3: walking starts and stops smoothly (was instant): the ground velocity eases to the
 		# stick's speed, faster when slowing down than when setting off
 		var horiz := walk_step(_hv, wish.normalized() * spd if amount > 0.12 else Vector3.ZERO, delta)
