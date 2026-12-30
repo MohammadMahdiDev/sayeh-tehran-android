@@ -324,7 +324,7 @@ func _draw() -> void:
 ## under it.
 const C_GOLD := Color(0.74, 0.62, 0.40)
 const C_HW := Color(0.95, 0.56, 0.16)
-const C_GPS := Color(0.24, 0.62, 1.0)
+const C_GPS := Color(0.20, 0.92, 1.0)   # owner's map design (12-30): a glowing cyan route
 const C_STAR := Color(0.93, 0.20, 0.18)
 const C_HEALTH := Color(0.30, 0.82, 0.38)
 const C_ENERGY := Color(0.20, 0.62, 1.0)
@@ -399,8 +399,10 @@ func _draw_overlay() -> void:
 			if cl.size() == 2:
 				rl.append(c + cl[0]); rl.append(c + cl[1])
 		if rl.size() > 0:
-			_cv.draw_multiline(rl, Color(0.02, 0.10, 0.22, 0.8), 8.0)
-			_cv.draw_multiline(rl, C_GPS, 5.0)
+			_cv.draw_multiline(rl, Color(C_GPS.r, C_GPS.g, C_GPS.b, 0.22), 11.0)
+			_cv.draw_multiline(rl, C_GPS, 4.0)
+	# owner's minimap design (12-30): a soft view cone ahead of the arrow
+	_cv.draw_colored_polygon(PackedVector2Array([c, c + Vector2(-R * 0.38, -R * 0.78), c + Vector2(R * 0.38, -R * 0.78)]), Color(1, 1, 1, 0.10))
 	# rim: soft shadow, the two arcs on their dark track, then the matte gold ring
 	_cv.draw_arc(c + Vector2(0, 2), R + 13.0, 0, TAU, 64, Color(0, 0, 0, 0.28), 6.0, true)
 	_cv.draw_arc(c, R + 5.0, 0, TAU, 64, Color(0.05, 0.06, 0.08, 0.85), 10.0, true)
@@ -586,7 +588,9 @@ func _draw_full() -> void:
 		var sp := PackedVector2Array()
 		for q in route:
 			sp.append(_w2s(q))
-		_dashes(sp, Vector2.ZERO, 0.0, 6.0, 14.0, 9.0)
+		# owner's map design (12-30): one glowing cyan line instead of yellow dashes
+		_cv.draw_polyline(sp, Color(C_GPS.r, C_GPS.g, C_GPS.b, 0.25), 14.0, true)
+		_cv.draw_polyline(sp, C_GPS, 5.0, true)
 	# icons first, names last so a name is never hidden under an icon (owner's v9.2 report)
 	var icons: Array[Vector2] = []
 	for mp in missions:
@@ -623,6 +627,14 @@ func _draw_full() -> void:
 		draw_string_outline(font, at, l[0], HORIZONTAL_ALIGNMENT_CENTER, 400, l[3], 6, Color(0, 0, 0, 0.9))
 		_cv.draw_string(font, at, l[0], HORIZONTAL_ALIGNMENT_CENTER, 400, l[3], Color(1, 1, 1) if l[3] >= 24 else Color(0.85, 0.87, 0.9))
 	_legend()
+	if t != Vector3.INF:
+		# owner's map design: the distance left in a card bottom-left
+		var card := Rect2(Vector2(30, _vs().y - 150), Vector2(300, 90))
+		_cv.draw_rect(card, Color(0.06, 0.08, 0.10, 0.9))
+		_cv.draw_rect(card, Color(0.74, 0.62, 0.40, 0.8), false, 2.0)
+		var dl := distance_left()
+		var txt := ("%.1f کیلومتر" % (dl / 1000.0)) if dl >= 1000.0 else ("%d متر" % int(dl))
+		_cv.draw_string(font, card.position + Vector2(0, 52), txt, HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 30, Color(1, 1, 1))
 	var hint := "کشیدن: جابه‌جایی  •  دو انگشت: زوم  •  لمس: نقطهٔ مسیر"
 	draw_string_outline(font, Vector2(0, _vs().y - 22), hint, HORIZONTAL_ALIGNMENT_CENTER, _vs().x, 20, 5, Color(0, 0, 0, 0.8))
 	_cv.draw_string(font, Vector2(0, _vs().y - 22), hint, HORIZONTAL_ALIGNMENT_CENTER, _vs().x, 20, Color(1, 1, 1, 0.85))

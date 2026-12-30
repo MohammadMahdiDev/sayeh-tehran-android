@@ -1131,8 +1131,8 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	# 10bl (owner: the 10bg cars turned less; he wants them to turn more): 2.4 -> 1.35 rad/s (was 2.0 -> 0.95)
 	var turn := steer * clampf(absf(speed) / st_ramp, 0.0, 1.0) * lerpf(2.4, 1.35, clampf(absf(speed) / MAX_SPEED, 0.0, 1.0)) * st_low
 	var hb_slide := handbrake and mode == Mode.PLAYER and not is_bike and speed > 5.0
-	if handbrake and absf(speed) > 5.0 and not hb_slide:
-		turn *= HANDBRAKE_TURN
+	if handbrake and absf(speed) > 5.0:
+		turn *= HANDBRAKE_TURN   # before the grip cap and the tipping check, as before (smoke ROLLOVER)
 	# Phase 10ch: the tyres hold only so much sideways pull at speed (per model, CarModels.HANDLING);
 	# in town (under ~15 m/s) the limit opens up so slow corners keep the 10bl turn rate. A cheap car
 	# asked for more than its tipping pull above its tipping speed rolls over (player only).
