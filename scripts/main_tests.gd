@@ -3596,13 +3596,13 @@ func _traffic_audit() -> String:
 	# roads (2026-12-30): who the longest givers-way wait for (info, the Azadi mouth crowding)
 	var waiters: Array = []
 	for c in live:
-		if c.yield_t > 5.0 and c.global_position.y > -40.0:
+		if (c.yield_t > 5.0 or c.wait_t > 10.0) and c.global_position.y > -40.0:
 			waiters.append(c)
-	waiters.sort_custom(func(x, y): return x.yield_t > y.yield_t)
+	waiters.sort_custom(func(x, y): return maxf(x.yield_t, x.wait_t) > maxf(y.yield_t, y.wait_t))
 	for i in mini(6, waiters.size()):
 		var c: Car = waiters[i]
 		var l: Car = c.lead_car if c.lead_car and is_instance_valid(c.lead_car) else null
-		print("TRAFFICAUDIT waiter %s at (%.0f, %.0f) yield_t=%.1f v=%.1f light=%s lead=%s" % [c.name, c.global_position.x, c.global_position.z, c.yield_t, c.speed, c.held_light,
+		print("TRAFFICAUDIT waiter %s at (%.0f, %.0f) yield_t=%.1f wait_t=%.1f v=%.1f light=%s lead=%s" % [c.name, c.global_position.x, c.global_position.z, c.yield_t, c.wait_t, c.speed, c.held_light,
 			("%s at (%.0f, %.0f) d=%.1f v=%.1f yielding=%s yield_t=%.1f light=%s its_lead=%s dot=%.2f" % [l.name, l.global_position.x, l.global_position.z, c.global_position.distance_to(l.global_position), l.speed, l.yielding, l.yield_t, l.held_light,
 			(("me" if l.lead_car == c else l.lead_car.name) if l.lead_car and is_instance_valid(l.lead_car) else "-"), (-c.global_transform.basis.z).dot(-l.global_transform.basis.z)]) if l else "-"])
 	print("SMOKE TRAFFICAUDIT cars=%d lane2_now=%d overlaps=%d stuck10s=%d worst_yaw_step=%.2f yield_steps=%d overlap_recycled=%d (30 s)" % [live.size(), lane2, overlaps, stuck, worst_yaw, yields, Car.overlap_recycled])

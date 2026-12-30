@@ -72,6 +72,7 @@ var held_light := false
 var street_car := false   # Review fix 1: has driven a street route (never the Azadi ring code after)
 var yielding := false   # Main.lead_ahead: this frame the car gives way at a junction
 var yield_t := 0.0   # seconds this car has been giving way at a junction (Main.lead_ahead: deadlock break)
+var wait_t := 0.0    # roads (2026-12-30): seconds standing for a car ahead or crossing, no light (ring break)
 var _carry := Vector3.ZERO
 var _sfac := 1.0   # Review fix 1: route metres per metre driven on the current corner curve (a wide curve is longer than its legs)
 var _carry_new := false
@@ -1863,6 +1864,7 @@ func _traffic(delta: float, wheels := true) -> void:
 	yield_t = yield_t + delta if yielding else 0.0
 	var lc := _light_cap()
 	held_light = lc < 0.5 or (lead.z > 0.5 and target < 0.5) or (lead_car != null and is_instance_valid(lead_car) and lead_car.held_light and target < 0.5)
+	wait_t = wait_t + delta if absf(speed) < 0.5 and lead.x >= 0.0 and not held_light else 0.0
 	target = minf(target, lc)
 	target = minf(target, _turn_cap())   # traffic pass: slow down for corners
 	if pull_over:
