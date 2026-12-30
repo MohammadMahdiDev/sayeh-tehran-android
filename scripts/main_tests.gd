@@ -3669,7 +3669,14 @@ func _road_block_audit() -> void:
 					var key := "%s/%s" % [nd.get_parent().name if nd and nd.get_parent() else "?", nd.name if nd else "?"]
 					kinds[key] = int(kinds.get(key, 0)) + 1
 					if ex.size() < 8:
-						ex.append("%s@(%.0f,%.0f)" % [key, p0.x, p0.z])
+						var what := ""
+						if col is CollisionObject3D and hit.has("shape"):   # roads: which shape of the body (info)
+							var sh_owner := (col as CollisionObject3D).shape_find_owner(int(hit["shape"]))
+							var sh_node := (col as CollisionObject3D).shape_owner_get_owner(sh_owner) as Node3D
+							if sh_node and sh_node is CollisionShape3D:
+								var shp := (sh_node as CollisionShape3D).shape
+								what = " %s%s at (%.1f, %.1f, %.1f)" % [shp.get_class(), str((shp as BoxShape3D).size) if shp is BoxShape3D else (str((shp as CylinderShape3D).radius) if shp is CylinderShape3D else ""), sh_node.global_position.x, sh_node.global_position.y, sh_node.global_position.z]
+						ex.append("%s@(%.0f,%.0f)%s" % [key, p0.x, p0.z, what])
 	var top := PackedStringArray()
 	var arr: Array = []
 	for k in kinds:
