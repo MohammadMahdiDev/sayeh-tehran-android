@@ -2808,10 +2808,11 @@ func lead_ahead(c: Car) -> Vector3:
 					continue
 				# Roads (2026-12-30, run 481: three cars at the east mouth end each stood in the next one's cone,
 				# all giving way ~29 s; run 482: a ring through a car only queued, not giving way): a ring of standing
-				# cars (Car.wait_t: standing for a car, no light) at a crossing angle is broken by the one
+				# cars (Car.wait_t: standing for a car, no light) not in one lane (dot < 0.95; run 486: the ring ran
+				# through two merging links at dot 0.84) is broken by the one
 				# that has waited longest (ties within 0.5 s: lower instance id) driving on past the one before it
 				if c.wait_t > 4.0 and t.wait_t > 4.0 and absf(t.speed) < 0.5 and absf(c.speed) < 0.5 \
-						and not c.held_light and not t.held_light and fwd.dot(-t.global_transform.basis.z) < 0.82 \
+						and not c.held_light and not t.held_light and fwd.dot(-t.global_transform.basis.z) < 0.95 \
 						and (c.wait_t > t.wait_t + 0.5 or (absf(c.wait_t - t.wait_t) <= 0.5 and c.get_instance_id() < t.get_instance_id())):
 					continue
 				# traffic pass: a car in the next lane does not hold this one up (lanes are 3.2 m apart);
