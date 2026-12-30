@@ -103,12 +103,14 @@ static func build(root: Node3D) -> void:
 ## the driving lanes, steel railings, and a stair flight at each end on the sidewalk (17.2..19 m from
 ## the centreline). One merged vertex-coloured mesh (one draw call, no shadow, ~200 triangles), no
 ## collision, no lane blocked. The centre sits between two median trees (51 m from the ring).
+## 12-31: the missing 4th avenue (289°, Saeedi) and a second one further along the Azadi (2°) and
+## Saeedi (289°) corridors (95 m, again between median trees at 88 and 102 m): six overpasses.
 static var overpass_count := 0
 static var overpass_piers := 0
 static var overpass_lanes_blocked := 0
 static var overpass_tris := 0
-const OVERPASS_DEGS := [2.0, 95.0, 181.0]
-const OVERPASS_ALONG := 51.0
+const OVERPASS_DEGS := [2.0, 95.0, 181.0, 289.0]
+const OVERPASS_SPOTS := [[2.0, 51.0], [95.0, 51.0], [181.0, 51.0], [289.0, 51.0], [2.0, 95.0], [289.0, 95.0]]
 const OVERPASS_H := 5.5
 const OVERPASS_W := 3.0
 
@@ -166,11 +168,13 @@ static func _ped_overpasses(root: Node3D) -> void:
 	var conc := Color(0.72, 0.70, 0.66)
 	var steel := Color(0.52, 0.56, 0.60)
 	var step_col := Color(0.62, 0.60, 0.57)
-	for deg: float in OVERPASS_DEGS:
+	for spot: Array in OVERPASS_SPOTS:
+		var deg: float = spot[0]
+		var along: float = spot[1]
 		var a := deg_to_rad(deg)
 		var dir := Vector3(cos(a), 0.0, -sin(a))
 		var perp := Vector3(-dir.z, 0.0, dir.x)
-		var c := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * OVERPASS_ALONG
+		var c := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * along
 		c.y = 0.0
 		# walkway slab across the avenue
 		_obox(st, c, dir, perp, ua, span, OVERPASS_H, h1, conc)

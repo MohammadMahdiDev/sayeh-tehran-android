@@ -1,8 +1,9 @@
 class_name GoalMarker
 extends Node3D
 ## v9.5 A4: a mission or target marker in place of the old 30 m see-through cylinder: a thin 6 m light
-## column that fades out upward, a ground ring that pulses, and an arrow floating over it. Closer than
-## NEAR_M to the camera only the ring stays (the column and arrow would fill the view).
+## column that fades out upward and a ground ring that pulses. Closer than NEAR_M to the camera only the
+## ring stays (the column would fill the view). 12-31: the floating arrow over the column is hidden too
+## (owner did not want the yellow arrows).
 
 const NEAR_M := 20.0
 const COLUMN_H := 6.0
@@ -101,7 +102,7 @@ func _process_timed(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_t += delta
-	# the ring breathes (1.4 s), the arrow bobs and turns
+	# the ring breathes (1.4 s); 12-31: the arrow stays hidden (owner did not want the arrow markers)
 	var ph := fmod(_t / 1.4, 1.0)
 	var s := 1.0 + 0.18 * sin(ph * TAU)
 	_ring.scale = Vector3(s, 1.0, s)
@@ -110,7 +111,7 @@ func _process_timed(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var far := cam == null or cam.global_position.distance_to(global_position) > NEAR_M
 	_column.visible = far
-	_arrow.visible = far
+	_arrow.visible = false
 
 ## Phase 10aa: script time of this part for the HUD's cpu-by-part line (Profiler.part_line).
 func _process(delta: float) -> void:

@@ -1561,6 +1561,14 @@ func _tutor_test() -> String:
 	var skip_ok: bool = tutor_step == 0 and ui.pulse_id == "" and not ui.buttons["tskip"].visible and (tutor_arrow == null or not tutor_arrow.visible)
 	Progress.done = done0
 	print("SMOKE TUTOR9 pulse=%s arrow=%s skip=%s" % [pulse_ok, arrow_ok, skip_ok])
+	# 12-31: the floating arrow above the mission marker column is hidden as well (owner did not want arrows)
+	var gm := GoalMarker.new(Color(1.0, 0.78, 0.2), 2.2)
+	add_child(gm)
+	gm._process_timed(0.1)
+	var marker_arrow_ok: bool = gm._arrow == null or not gm._arrow.visible
+	remove_child(gm)
+	gm.queue_free()
+	print("SMOKE NOARROW marker=%s" % marker_arrow_ok)
 	tutor_step = s0
 	var f0 := Progress.flags.duplicate()
 	Progress.flags.erase("px")
@@ -1573,7 +1581,7 @@ func _tutor_test() -> String:
 	var round_ok := Progress.from_dict(d) and saved_pos().distance_to(here) < 0.2
 	Progress.flags = f0
 	print("SMOKE TUTOR steps=%s live=%s (step %s) old_save_no_pos=%s pos_kept=%s save_roundtrip=%s" % [steps_ok, live_ok, (2 if player.car else 1), old_ok, kept, round_ok])
-	if not (steps_ok and live_ok and old_ok and kept and round_ok and pulse_ok and arrow_ok and skip_ok):
+	if not (steps_ok and live_ok and old_ok and kept and round_ok and pulse_ok and arrow_ok and skip_ok and marker_arrow_ok):
 		return "tutorial/continue"
 	return ""
 
@@ -1915,6 +1923,7 @@ func _tyre_test() -> String:
 	var x_w := 0
 	var x_h := 0
 	var xantia_worst := 0.0
+	var pride_ring := 9.0
 	for d: String in dirs:
 		var da := DirAccess.open(d)
 		if da == null:
@@ -1951,6 +1960,8 @@ func _tyre_test() -> String:
 						big.append("%s:%s %dx%d" % [fn, String(im.get("name", "?")), w, h])
 			for m: Dictionary in jd.get("materials", []):
 				var mn := String(m.get("name", "")).to_lower()
+				if mn.contains("cover") or mn.contains("hubcap") or mn.contains("rim"):
+					continue   # wheel cover / hubcap is painted metal, not tyre rubber (pride.glb)
 				if not (mn.contains("wheel") or mn.contains("tyre") or mn.contains("tire") or mn.contains("rubber")):
 					continue
 				var pbr: Dictionary = m.get("pbrMetallicRoughness", {})
@@ -1992,12 +2003,14 @@ func _tyre_test() -> String:
 					x_w = dim.x
 					x_h = dim.y
 					xantia_worst = lum
+				if fn == "pride.glb" and mn == "pride_tire_ring":
+					pride_ring = lum
 				if lum > 0.46 or dim.x > 1024 or dim.y > 1024:
 					bad.append("%s:%s %.2f %dx%d" % [fn, mn, lum, dim.x, dim.y])
 			f.close()
-	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35
-	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f big_images=%d bad=%d ok=%s" % [
-		files, mats, worst_name, worst, x_w, x_h, xantia_worst, big.size(), bad.size(), ok])
+	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35 and pride_ring < 0.2
+	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f pride_ring=%.2f big_images=%d bad=%d ok=%s" % [
+		files, mats, worst_name, worst, x_w, x_h, xantia_worst, pride_ring, big.size(), bad.size(), ok])
 	if not ok:
 		return "tyres: bad=%s big=%s xantia=%dx%d %.2f" % [str(bad), str(big), x_w, x_h, xantia_worst]
 	return ""
@@ -3407,7 +3420,8 @@ func _roads_1230_test() -> String:
 	player.global_position = save_pos
 	player.yaw = save_yaw
 	# ---- 5) pedestrian overpasses (built by City.build)
-	var op_ok: bool = City.overpass_count >= 3 and City.overpass_lanes_blocked == 0 and City.overpass_piers >= 6 and City.overpass_tris > 0
+	var op_ok: bool = City.overpass_count >= 6 and City.overpass_lanes_blocked == 0 and City.overpass_piers >= 12 and City.overpass_tris > 0 \
+		and City.OVERPASS_DEGS.size() == 4 and City.OVERPASS_SPOTS.size() == 6
 	print("SMOKE OVERPASS count=%d piers=%d lanes_blocked=%d tris=%d ok=%s" % [City.overpass_count, City.overpass_piers, City.overpass_lanes_blocked, City.overpass_tris, op_ok])
 	if not deck_top_ok:
 		return "deck asphalt top: mesh=%s mat=%s normals=%s uv=%s" % [top != null, mat_ok, nrm_ok, uv_ok]

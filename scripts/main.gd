@@ -2835,6 +2835,20 @@ func lead_ahead(c: Car) -> Vector3:
 			for t: Car in cell:
 				if t == c or (t.lane_grow != c.lane_grow and t.rejoin >= 1.0 and c.rejoin >= 1.0):
 					continue
+				# Roads (2026-12-31): two cars stacked within OVERLAP_M on the same heading (centre under 0.5 m
+				# apart, so neither sees the other "ahead"): the lower instance id drives out, the other waits,
+				# instead of the pair standing merged for ever (the flaky TRAFFICAUDIT Azadi-mouth overlaps).
+				var ox := t.global_position.x - pos.x
+				var oz := t.global_position.z - pos.z
+				if ox * ox + oz * oz < Car.OVERLAP_M * Car.OVERLAP_M:
+					var tf0 := -t.global_transform.basis.z
+					if fwd.x * tf0.x + fwd.z * tf0.z > 0.95:
+						if c.get_instance_id() < t.get_instance_id():
+							continue
+						if best.x < 0.0 or 0.6 < best.x:
+							best = Vector3(0.6, 0.0, 0.0)
+							c.lead_car = t
+						continue
 				# Review fix 1 (audit, third try): two stopped cars crossing at a junction can each be in the
 				# other's cone and wait for each other for ever; the lower instance id goes
 				if t.lead_car == c and absf(t.speed) < 0.5 and absf(c.speed) < 0.5 \

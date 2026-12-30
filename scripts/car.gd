@@ -1988,8 +1988,10 @@ func _traffic(delta: float, wheels := true) -> void:
 	# ring for the whole 30 s audit): a slow street car whose centre stays within OVERLAP_M of the car ahead
 	# for OVERLAP_S, out of the player's near view, goes back under the world; the street update places it
 	# again on a free spot (Main._spot_free), so cars never stay stuck inside each other.
-	if street_car and path.size() >= 2 and absf(speed) < 1.0 and lead_car != null and is_instance_valid(lead_car) \
-			and global_position.distance_squared_to(lead_car.global_position) < OVERLAP_M * OVERLAP_M:
+	# Roads (2026-12-31): any other traffic car within OVERLAP_M, not only lead_car: two cars stacked on
+	# the same spot (centres under 0.5 m apart) or side by side are not "ahead" to each other, so
+	# lead_car was null and the pair stood merged for the whole audit (the flaky Azadi-mouth overlaps).
+	if street_car and path.size() >= 2 and absf(speed) < 1.0 and _overlap_partner() != null:
 		_overlap_t += delta
 		if _overlap_t > OVERLAP_S and global_position.distance_squared_to(focus) > OVERLAP_HIDE_M * OVERLAP_HIDE_M:
 			_overlap_t = 0.0
@@ -2030,6 +2032,19 @@ func _traffic(delta: float, wheels := true) -> void:
 	global_transform = goal
 	if wheels:
 		_spin(delta)
+
+## Roads (2026-12-31): another street traffic car whose centre is within OVERLAP_M of this one, or null.
+func _overlap_partner() -> Car:
+	var tr = world.get("traffic") if world else null
+	if tr == null:
+		return null
+	var p := global_position
+	for t: Car in tr:
+		if t == self or not is_instance_valid(t) or t.mode != Mode.TRAFFIC or t.global_position.y < -40.0:
+			continue
+		if p.distance_squared_to(t.global_position) < OVERLAP_M * OVERLAP_M:
+			return t
+	return null
 
 ## After build 428 (owner's phone at the tower: physics 15-18 ms with 64-70 bodies and one pair, cars
 ## 5.7 ms): a far street car (no collision shape) that skips its next ticks used to still get one engine
