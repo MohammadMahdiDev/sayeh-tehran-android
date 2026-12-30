@@ -283,6 +283,7 @@ var dent_ms := 0.0       # slowest dent so far, in milliseconds (smoke test)
 var _hits: Array = []    # last four hits for the paint shader: Vector4(model-space centre, radius)
 var cracked := 0         # windscreen triangles cracked (stage 2)
 var lamp_broken := 0     # headlight triangles broken (stage 2)
+var tail_broken := 0     # 12-31: rear lamp sides broken by a rear hit (reset in repair)
 
 const STAGE_HEALTH := [92.0, 60.0, 30.0, 14.0]
 const MEDIUM_HIT := 7.0    # m/s closing: under this a light tap, from here a medium hit
@@ -337,6 +338,15 @@ func take_hit(closing: float, at := Vector3.INF) -> void:
 			visual.set_meta(key, true)
 			var box0: AABB = visual.get_meta("box") if visual.has_meta("box") else AABB(Vector3(-half_w, 0, -half_l), Vector3(half_w * 2, 1.4, half_l * 2))
 			lamp_broken += CarDamage.break_headlight(mi, box0, side)
+	# 12-31 (owner: «چراغ عقب در ضربهٔ عقب بشکنه»): a medium or heavy hit on a rear corner cracks and
+	# darkens that side's tail lamp and brake lamp (resets on repair).
+	if closing >= MEDIUM_HIT and mi and not is_bike and local.z > half_l * 0.45 and absf(local.x) > half_w * 0.15:
+		var tside := signf(local.x)
+		var tkey := "tail_l" if tside < 0.0 else "tail_r"
+		if not visual.has_meta(tkey):
+			visual.set_meta(tkey, true)
+			tail_broken += 1
+			_break_tail(tside)
 	if closing >= 6.0 and global_position.distance_squared_to(focus) < 60.0 * 60.0:
 		CarFx.burst(get_parent(), at, global_position, closing)
 	if closing >= 6.0 and mi:
@@ -388,7 +398,18 @@ func repair() -> void:
 	_hits.clear()
 	cracked = 0
 	lamp_broken = 0
+	tail_broken = 0
+	for k in ["lamp_l", "lamp_r", "tail_l", "tail_r"]:
+		visual.remove_meta(k)
 	CarDamage.restore(visual.get_node_or_null("Body") as MeshInstance3D)
+	# 12-31: restore the shared (undamaged) tail/brake lamp patch meshes
+	if not CarModels.VANS.has(model) and not CarModels.spec(model).get("pedal", false):
+		var lm0 := _lamp_meshes_for()
+		var lamps0 := visual.get_node_or_null("Lamps") as MeshInstance3D
+		if lamps0 != null:
+			lamps0.mesh = lm0[0]
+		if _brake_lamps != null:
+			_brake_lamps.mesh = lm0[3]
 	visual.remove_meta("bent")
 	CarModels.roll_wheels(visual, roll, -steer * 0.45)
 	if _smoke:
@@ -835,6 +856,58 @@ func _add_lamps() -> void:
 	pool.visible = false
 	_night_nodes.append(pool)
 	visual.add_child(pool)
+
+## 12-31: darkens the rear lamp quads on `side` of one lamp patch mesh (a per-car copy; the shared
+## model mesh stays untouched). Returns null when that mesh has no rear quad on that side.
+func _dark_tail_mesh(src: ArrayMesh, side: float) -> ArrayMesh:
+	if src == null or src.get_surface_count() == 0:
+		return null
+	var a := src.surface_get_arrays(0)
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	if a[Mesh.ARRAY_COLOR] == null:
+		return null
+	var cols: PackedColorArray = a[Mesh.ARRAY_COLOR]
+	var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var n := idx.size() if not idx.is_empty() else v.size()
+	var changed := 0
+	for t in range(0, n - 2, 3):
+		var i0 := idx[t] if not idx.is_empty() else t
+		var i1 := idx[t + 1] if not idx.is_empty() else t + 1
+		var i2 := idx[t + 2] if not idx.is_empty() else t + 2
+		var c := (v[i0] + v[i1] + v[i2]) / 3.0
+		if c.z > 0.1 and c.x * side > 0.02:
+			for ii in [i0, i1, i2]:
+				cols[ii] = Color(0.07, 0.075, 0.085, 1.0)
+			changed += 1
+	if changed == 0:
+		return null
+	a[Mesh.ARRAY_COLOR] = cols
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	out.surface_set_material(0, src.surface_get_material(0))
+	return out
+
+## 12-31: break the tail/brake lamp of `side` on this car: the model's own rear lamp lens (if any) is
+## split off dark and cracked (CarDamage.break_taillight), and this car's copies of the tail and brake
+## lamp patches get dark rear quads on that side (no red glow at night or while braking).
+func _break_tail(side: float) -> void:
+	var holder: Node3D = visual
+	var lp := visual.get_node_or_null("Lean") as Node3D
+	if lp != null:
+		holder = lp
+	var lamps := holder.get_node_or_null("Lamps") as MeshInstance3D
+	if lamps != null and lamps.mesh is ArrayMesh:
+		var dm := _dark_tail_mesh(lamps.mesh as ArrayMesh, side)
+		if dm != null:
+			lamps.mesh = dm
+	if _brake_lamps != null and _brake_lamps.mesh is ArrayMesh:
+		var bm := _dark_tail_mesh(_brake_lamps.mesh as ArrayMesh, side)
+		if bm != null:
+			_brake_lamps.mesh = bm
+	var body := visual.get_node_or_null("Body") as MeshInstance3D
+	if body != null:
+		var box: AABB = visual.get_meta("box") if visual.has_meta("box") else AABB(Vector3(-half_w, 0, -half_l), Vector3(half_w * 2, 1.4, half_l * 2))
+		CarDamage.break_taillight(body, box, side)
 
 ## Phase 10h (owner, build 178: parked cars had their lamps on at night): only the player's car and
 ## traffic light up. Streamer.set_night calls sync_lamps on every car in "lamp_cars" when the night

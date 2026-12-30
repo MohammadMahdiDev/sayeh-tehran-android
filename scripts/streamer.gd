@@ -15,6 +15,9 @@ var lane_dashes := 0
 var center_lines := 0   # solid double yellow centre dividers painted (smoke)
 var express_centres := 0   # yellow centre painted on an expressway class (must stay 0, smoke)
 var oneway_lane_roads := 0   # one-way carriageways painted with dashed lane dividers only (smoke)
+var twin_seams := 0   # 12-31: solid yellow seams painted between twin one-way carriageways (smoke)
+static var guardrail_col_tiles := 0
+static var guardrail_col_tris := 0
 ## 12-30 (owner's screenshot on Saeedi: no rail along the expressway): steel guardrail on both edges
 ## of every motorway/trunk (class 0/1) piece that is clear of junctions, other asphalt and bridge decks.
 ## One merged mesh per tile (1 draw call, shared steel material, no shadow, drawn to RAIL_RANGE), no
@@ -630,6 +633,7 @@ func _roads(j: Dictionary) -> bool:
 		rst.begin(Mesh.PRIMITIVE_TRIANGLES)
 		j["rail_st"] = rst
 		j["rail_n"] = 0
+		j["rail_faces"] = []
 		if j["data"].has("decks"):
 			j["deck_cells"] = _deck_cells(j["data"]["decks"])
 		for k in ["road_st", "walk_st"]:
@@ -733,6 +737,31 @@ func _roads(j: Dictionary) -> bool:
 			var ow: int = int(r[4]) if r.size() > 4 else (1 if nl0 % 2 == 1 else 0)
 			var lp := lane_plan(cls, hw, ow)
 			var two_way: bool = ow == 0
+			# 12-31 (owner's screenshot of خیابان آزادی: a wide two-way avenue with only white dashes):
+			# OSM draws such an avenue as two one-way carriageways side by side with NO median gap. When
+			# the twin carriageway overlaps / nearly touches this one (same name, class >= primary),
+			# paint one crisp solid yellow centre along the seam between them (double on 4+ lanes).
+			var seam := {}
+			if not two_way and cls >= 2 and r.size() > 3 and String(r[3]) != "":
+				seam = twin_seam(roads, ri, Vector2(a.x + d.x * L * 0.5, a.z + d.z * L * 0.5), Vector2(d.x, d.z), Vector2(side.x, side.z))
+			if not seam.is_empty() and ri < int(seam["ri"]):
+				var so: Vector3 = side * float(seam["off"]) * 0.5
+				var seam_clear := true
+				for tt: float in [0.0, 0.5, 1.0]:
+					if _crossing(j, a + d * (L * tt) + so, ri, d):
+						seam_clear = false
+						break
+				if seam_clear:
+					if int(seam["nl"]) >= 4:
+						for o2: float in [-0.16, 0.16]:
+							var ov2: Vector3 = so + side * o2
+							_paint_quad(j, a + ov2, p + ov2, 0.10, py, worn(PAINT_YELLOW, a + d * (L * 0.5) + ov2))
+							j["n_paint"] += 1
+					else:
+						_paint_quad(j, a + so, p + so, 0.14, py, worn(PAINT_YELLOW, a + d * (L * 0.5) + so))
+						j["n_paint"] += 1
+					center_lines += 1
+					twin_seams += 1
 			if lp["centre"] != "" and not _crossing(j, a + d * (L * 0.5), ri, d):
 				var clear := true
 				for t: float in [0.0, 0.5, 1.0]:
@@ -840,6 +869,13 @@ func _rail_piece(j: Dictionary, a: Vector3, p: Vector3, d: Vector3, nrm: Vector3
 	MeshKit.quad(st, pbot - u - v, pbot - u + v, ptop - u + v, ptop - u - v, -u, RAIL_POST_COL)
 	MeshKit.quad(st, pbot + u - v, pbot + u + v, ptop + u + v, ptop + u - v, u, RAIL_POST_COL)
 	MeshKit.quad(st, ptop - u - v, ptop + u - v, ptop + u + v, ptop - u + v, Vector3.UP, RAIL_POST_COL)
+	# 12-31: collision wall of this 8 m piece (from the ground to the beam top); one trimesh per tile
+	# (fixed deal: the previous code left rails visual only, cars ghosted through steel)
+	var col_a := Vector3(a.x, 0.0, a.z) - e
+	var col_b := Vector3(p.x, 0.0, p.z) + e
+	var col_t := Vector3(0, 0.85, 0)
+	var rf: Array = j["rail_faces"]
+	rf.append_array([col_a, col_b, col_b + col_t, col_a, col_b + col_t, col_a + col_t])
 	j["rail_n"] = int(j.get("rail_n", 0)) + 1
 	guardrail_segs += 1
 	guardrail_posts += 1
@@ -859,6 +895,74 @@ func _commit_rails(j: Dictionary) -> void:
 	mi.visibility_range_end_margin = 10.0
 	(j["node"] as Node3D).add_child(mi)
 	guardrail_tiles += 1
+	var rf: Array = j.get("rail_faces", [])
+	if not rf.is_empty():
+		var fv := PackedVector3Array(rf)
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(fv)
+		var body := StaticBody3D.new()
+		body.name = "GuardrailBodies"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		body.add_child(cs)
+		(j["node"] as Node3D).add_child(body)
+		guardrail_col_tiles += 1
+		guardrail_col_tris += fv.size() / 3
+
+## 12-31: the twin carriageway of a one-way city road piece, if any. OSM draws an undivided two-way
+## avenue as two close one-way ways: the same name, class >= primary, both oneway, parallel and no more
+## apart than their half widths minus 0.8 m (i.e. overlapping/touching: no median between them). Returns
+## {"off": signed lateral distance from this centreline to the twin's (along `side`), "ri": its road
+## index, "nl": total lanes of both carriageways} or {}. Divided boulevards and expressways keep a gap
+## wider than that and are never paired.
+static func twin_seam(roads: Array, ri: int, mid: Vector2, d: Vector2, side: Vector2) -> Dictionary:
+	var r: Array = roads[ri]
+	if r.size() < 5 or int(r[4]) != 1 or int(r[0]) < 2:
+		return {}
+	var nm := String(r[3])
+	var hw := float(r[1]) * 0.5
+	if nm == "" or hw < 3.8:
+		return {}
+	var best := 0.0
+	var best_i := -1
+	var best_nl := 0
+	for k in roads.size():
+		if k == ri:
+			continue
+		var o: Array = roads[k]
+		if o.size() < 5 or int(o[4]) != 1 or int(o[0]) < 2 or String(o[3]) != nm:
+			continue
+		var hw2 := float(o[1]) * 0.5
+		if hw2 < 3.8:
+			continue
+		var limit := hw + hw2 - 0.8
+		var pts: Array = o[2]
+		for i in range(1, pts.size() / 2):
+			var a := Vector2(float(pts[i * 2 - 2]), float(pts[i * 2 - 1]))
+			var ab := Vector2(float(pts[i * 2]), float(pts[i * 2 + 1])) - a
+			var l2 := ab.length_squared()
+			if l2 < 1.0:
+				continue
+			if -ab.dot(d) / sqrt(l2) < 0.9:
+				continue   # parallel AND opposite direction (the two halves of a two-way street)
+			var t := (mid - a).dot(ab) / l2
+			if t < -0.05 or t > 1.05:
+				continue
+			var delta := a + ab * clampf(t, 0.0, 1.0) - mid
+			var off := delta.dot(side)
+			if absf(off) < 0.8 or absf(off) > limit or absf(delta.dot(d)) > 2.0:
+				continue
+			if best_i < 0 or absf(off) < absf(best):
+				best_i = k
+				best = off
+				best_nl = clampi(roundi((hw2 * 2.0 - 1.0) / LANE_W), 2, 10)
+	if best_i < 0:
+		return {}
+	var nl1 := clampi(roundi((hw * 2.0 - 1.0) / LANE_W), 2, 10)
+	return {"off": best, "ri": best_i, "nl": nl1 + best_nl}
 
 ## Lane-marking plan for one tile road piece (12-30): nl lane count from the width, centre = "" (none),
 ## "single" or "double" solid yellow (two-way streets only: 1 line on 2-3 lanes, 2 on 4+), offs = offsets

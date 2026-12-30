@@ -1788,9 +1788,40 @@ func _road_divider_test() -> String:
 	var ec: int = streamer.express_centres if streamer else 0
 	var cc: int = streamer.center_lines if streamer else 0
 	var od: int = streamer.oneway_lane_roads if streamer else 0
-	print("SMOKE LANEPAINT tile_roads=%d flagged=%d oneway=%d twoway=%d | trunk_ow_centre='%s' dashes=%d motorway_dashes=%d street=%s avenue=%s alley=%s | painted_centres=%d oneway_roads=%d express_centres=%d" % [
+	var ts: int = streamer.twin_seams if streamer else 0
+	# 12-31: خیابان آزادی (OSM: two close one-way carriageways with no median) must pair as a twin and
+	# give a solid yellow centre seam (double: >=4 lanes); expressways never pair.
+	var az_ok := false
+	var az_off := 0.0
+	var az_nl := 0
+	var ex_twin := 0
+	var tz: Dictionary = JSON.parse_string(FileAccess.open("res://assets/map/t_1_-1.json", FileAccess.READ).get_as_text())
+	var az_roads: Array = tz["roads"]
+	for i in az_roads.size():
+		var ar: Array = az_roads[i]
+		var apt: Array = ar[2]
+		if apt.size() < 4:
+			continue
+		var a2 := Vector2(float(apt[0]), float(apt[1]))
+		var p2 := Vector2(float(apt[2]), float(apt[3]))
+		var dv2 := p2 - a2
+		if dv2.length() < 5.0:
+			continue
+		var dd := dv2.normalized()
+		var sd := Vector2(-dd.y, dd.x)
+		if int(ar[0]) <= 1 and ex_twin == 0:
+			ex_twin = Streamer.twin_seam(az_roads, i, (a2 + p2) * 0.5, dd, sd).size()
+		if String(ar[3]) == "خیابان آزادی" and int(ar[4]) == 1 and not az_ok:
+			var sm := Streamer.twin_seam(az_roads, i, (a2 + p2) * 0.5, dd, sd)
+			if not sm.is_empty():
+				az_off = float(sm["off"])
+				az_nl = int(sm["nl"])
+				az_ok = az_nl >= 4 and absf(az_off) > 0.8
+	print("SMOKE LANEPAINT tile_roads=%d flagged=%d oneway=%d twoway=%d | trunk_ow_centre='%s' dashes=%d motorway_dashes=%d street=%s avenue=%s alley=%s | painted_centres=%d oneway_roads=%d express_centres=%d twin_seams=%d azadi_twin=%s off=%.2f nl=%d ex_twin=%d" % [
 		roads.size(), flagged, ow1, ow0, str(exp["centre"]), (exp["offs"] as Array).size(), (hw2["offs"] as Array).size(),
-		str(st2["centre"]), str(av["centre"]), str(alley["centre"]), cc, od, ec])
+		str(st2["centre"]), str(av["centre"]), str(alley["centre"]), cc, od, ec, ts, str(az_ok), az_off, az_nl, ex_twin])
+	if not az_ok or ex_twin != 0:
+		return "road dividers: خیابان آزادی twin centreline missing (az_ok=%s off=%.2f nl=%d, expressway twin=%d)" % [str(az_ok), az_off, az_nl, ex_twin]
 	if flagged != roads.size() or ow1 == 0 or ow0 == 0:
 		return "road dividers: tile roads without the oneway flag (%d/%d, oneway %d, two-way %d)" % [flagged, roads.size(), ow1, ow0]
 	if not (exp_ok and hw_ok and st2_ok and av_ok and alley_ok):
@@ -1881,6 +1912,8 @@ func _guardrail_test() -> String:
 	var high := -1e9
 	var one_surf := true
 	var no_shadow := true
+	var col_tiles := 0
+	var col_faces := 0
 	if streamer:
 		for f in streamer.tiles:
 			var t: Dictionary = streamer.tiles[f]
@@ -1899,13 +1932,21 @@ func _guardrail_test() -> String:
 			for v in vs:
 				low = minf(low, v.y)
 				high = maxf(high, v.y)
+			# 12-31: every tile with rails carries the matching collision body (one trimesh, layer 1)
+			var gb := (t["node"] as Node3D).get_node_or_null("GuardrailBodies") as StaticBody3D
+			if gb != null and gb.get_child_count() > 0:
+				col_tiles += 1
+				var csh := gb.get_child(0) as CollisionShape3D
+				if csh != null and csh.shape is ConcavePolygonShape3D:
+					col_faces += (csh.shape as ConcavePolygonShape3D).get_faces().size() / 3
 	var ground_ok: bool = tiles_n > 0 and low < 0.05 and low > -0.15 and high < 0.95 and high > 0.6
-	var ok: bool = plan_ok and lane_clear > 0.5 and one_surf and no_shadow and ground_ok \
+	var col_ok: bool = tiles_n > 0 and col_tiles == tiles_n and col_faces >= Streamer.guardrail_segs and Streamer.guardrail_col_tris > 0
+	var ok: bool = plan_ok and lane_clear > 0.5 and one_surf and no_shadow and ground_ok and col_ok \
 		and Streamer.guardrail_segs > 0 and tris > 0 and tris <= Streamer.guardrail_tris
-	print("SMOKE GUARDRAIL tiles=%d segs=%d posts=%d tris=%d mesh_tris=%d y=[%.2f..%.2f] lane_clear=%.2f one_surface=%s ok=%s" % [
-		tiles_n, Streamer.guardrail_segs, Streamer.guardrail_posts, Streamer.guardrail_tris, tris, low, high, lane_clear, one_surf, ok])
+	print("SMOKE GUARDRAIL tiles=%d segs=%d posts=%d tris=%d mesh_tris=%d y=[%.2f..%.2f] lane_clear=%.2f one_surface=%s col_tiles=%d col_tris=%d ok=%s" % [
+		tiles_n, Streamer.guardrail_segs, Streamer.guardrail_posts, Streamer.guardrail_tris, tris, low, high, lane_clear, one_surf, col_tiles, col_faces, ok])
 	if not ok:
-		return "guardrail: plan=%s clear=%.2f tiles=%d one_surf=%s ground=%s y=[%.2f..%.2f] segs=%d" % [plan_ok, lane_clear, tiles_n, one_surf, ground_ok, low, high, Streamer.guardrail_segs]
+		return "guardrail: plan=%s clear=%.2f tiles=%d one_surf=%s ground=%s y=[%.2f..%.2f] col_tiles=%d col_tris=%d segs=%d" % [plan_ok, lane_clear, tiles_n, one_surf, ground_ok, low, high, col_tiles, col_faces, Streamer.guardrail_segs]
 	return ""
 
 ## 12-30: white tyres (owner's screenshot: the yellow Xantia taxi had solid white tyres). Every car
@@ -1924,6 +1965,9 @@ func _tyre_test() -> String:
 	var x_h := 0
 	var xantia_worst := 0.0
 	var pride_ring := 9.0
+	var wx_rb := 9.0
+	var wx_alpha := ""
+	var wx_ok := false
 	for d: String in dirs:
 		var da := DirAccess.open(d)
 		if da == null:
@@ -1947,6 +1991,33 @@ func _tyre_test() -> String:
 			var images: Array = jd.get("images", [])
 			var textures: Array = jd.get("textures", [])
 			var bvs: Array = jd.get("bufferViews", [])
+			# 12-31: Xantia's own glass material must be neutral dark blue-gray tinted glass (the
+			# 12-30 export left it a solid RED opaque texture) and alpha blended like other cars_v2 glass.
+			if fn == "xantia.glb":
+				for m: Dictionary in jd.get("materials", []):
+					if String(m.get("name", "")).to_lower() != "mflanc_glass":
+						continue
+					var pbr: Dictionary = m.get("pbrMetallicRoughness", {})
+					var bcf: Array = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+					wx_alpha = "%s:%.2f" % [String(m.get("alphaMode", "OPAQUE")), float(bcf[bcf.size() - 1])]
+					if pbr.has("baseColorTexture"):
+						var gti := int((pbr["baseColorTexture"] as Dictionary).get("index", 0))
+						var gsrc := int((textures[gti] as Dictionary).get("source", 0))
+						var gim: Dictionary = images[gsrc]
+						var gbv: Dictionary = bvs[int(gim["bufferView"])]
+						f.seek(bin_off + int(gbv.get("byteOffset", 0)))
+						var gimg := Image.new()
+						if gimg.load_png_from_buffer(f.get_buffer(int(gbv["byteLength"]))) == OK and not gimg.is_empty():
+							gimg.resize(8, 8, Image.INTERPOLATE_BILINEAR)
+							var gsum := Vector3.ZERO
+							for gy in 8:
+								for gx in 8:
+									var gc := gimg.get_pixel(gx, gy)
+									gsum += Vector3(gc.r, gc.g, gc.b)
+							var av := gsum / 64.0
+							wx_rb = av.x - av.z
+							wx_ok = wx_rb < 0.15 and av.x <= 0.5 and av.z >= av.x and String(m.get("alphaMode", "")).to_upper() == "BLEND" \
+								and float(bcf[bcf.size() - 1]) >= 0.35 and float(bcf[bcf.size() - 1]) <= 0.9
 			for im: Dictionary in images:
 				if not im.has("bufferView"):
 					continue
@@ -2008,11 +2079,65 @@ func _tyre_test() -> String:
 				if lum > 0.46 or dim.x > 1024 or dim.y > 1024:
 					bad.append("%s:%s %.2f %dx%d" % [fn, mn, lum, dim.x, dim.y])
 			f.close()
-	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35 and pride_ring < 0.2
-	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f pride_ring=%.2f big_images=%d bad=%d ok=%s" % [
-		files, mats, worst_name, worst, x_w, x_h, xantia_worst, pride_ring, big.size(), bad.size(), ok])
+	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35 and pride_ring < 0.2 and wx_ok
+	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f pride_ring=%.2f big_images=%d bad=%d xantia_glass_rb=%.2f alpha=%s glass_ok=%s ok=%s" % [
+		files, mats, worst_name, worst, x_w, x_h, xantia_worst, pride_ring, big.size(), bad.size(), wx_rb, wx_alpha, str(wx_ok), str(ok)])
 	if not ok:
-		return "tyres: bad=%s big=%s xantia=%dx%d %.2f" % [str(bad), str(big), x_w, x_h, xantia_worst]
+		return "tyres: bad=%s big=%s xantia=%dx%d %.2f glass_rb=%.2f alpha=%s glass_ok=%s" % [str(bad), str(big), x_w, x_h, xantia_worst, wx_rb, wx_alpha, str(wx_ok)]
+	return ""
+
+## 12-31 (owner's screenshot of میدان انقلاب: «میدان‌ها اکثراً فقط دایرهٔ خالی هستن»): every named
+## roundabout in assets/map/squares.json is built as a real landscaped island (kerb, lawn, fountain or
+## geometric monument; Enghelab gets the ivory dome on a stepped plinth) — zero bare empty circles.
+func _squares_test() -> String:
+	var node := get_node_or_null("SquareIslands") as MeshInstance3D
+	var body := get_node_or_null("SquareIslandsBody") as StaticBody3D
+	var mesh_ok: bool = node != null and node.mesh != null and node.mesh.get_surface_count() == 1 and node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var body_ok: bool = body != null and body.collision_layer == 1 and body.get_child_count() >= SquareIslands.built * 2
+	var ok: bool = mesh_ok and body_ok and SquareIslands.planned >= 20 and SquareIslands.built == SquareIslands.planned \
+		and SquareIslands.tris > 0 and SquareIslands.fountains >= 10 and SquareIslands.monuments >= 8 \
+		and SquareIslands.enghelab_ok and SquareIslands.enghelab_h >= 4.0 and SquareIslands.min_r >= 1.2 and SquareIslands.empty == 0
+	print("SMOKE SQUARES planned=%d built=%d tris=%d fountains=%d monuments=%d enghelab_h=%.1f min_r=%.2f max_h=%.1f empty=%d shapes=%d ok=%s" % [
+		SquareIslands.planned, SquareIslands.built, SquareIslands.tris, SquareIslands.fountains, SquareIslands.monuments,
+		SquareIslands.enghelab_h, SquareIslands.min_r, SquareIslands.max_h, SquareIslands.empty, body.get_child_count() if body else 0, ok])
+	if not ok:
+		return "squares: mesh=%s body=%s planned=%d built=%d enghelab=%s h=%.2f empty=%d" % [str(mesh_ok), str(body_ok), SquareIslands.planned, SquareIslands.built, str(SquareIslands.enghelab_ok), SquareIslands.enghelab_h, SquareIslands.empty]
+	return ""
+
+## 12-31 (owner: «چراغ عقب در ضربهٔ عقب بشکنه»): a medium rear hit cracks/darkens the tail and brake
+## lamp on that side (dark rear lamp quads, body lamp lens split off), and repair() restores it.
+func _taillight_test() -> String:
+	var tc := Car.new()
+	add_child(tc)
+	tc.setup("tara", Color(0.9, 0.9, 0.9), false)
+	tc.mode = Car.Mode.PARKED
+	tc.global_transform = Transform3D(Basis(), Vector3(5000.0, 0.0, 5000.0))
+	var lm0: Array = tc._lamp_meshes_for()
+	tc.take_hit(8.0, tc.global_transform * Vector3(tc.half_w * 0.6, 0.8, tc.half_l))
+	var broke: bool = tc.tail_broken > 0 and tc.visual.has_meta("tail_r") and not tc.visual.has_meta("tail_l")
+	var lamps := tc.visual.get_node_or_null("Lamps") as MeshInstance3D
+	var dark: bool = lamps != null and lamps.mesh != lm0[0] and lamps.mesh != null
+	var dark_r := false
+	var red_l := false
+	if lamps != null and lamps.mesh != null and lamps.mesh.get_surface_count() > 0:
+		var arr := lamps.mesh.surface_get_arrays(0)
+		var vv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var cc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		for i in vv.size():
+			if vv[i].z > 0.1:
+				if vv[i].x > 0.05 and cc[i].r < 0.2:
+					dark_r = true
+				if vv[i].x < -0.05 and cc[i].r > 0.3:
+					red_l = true
+	var body := tc.visual.get_node_or_null("Body") as MeshInstance3D
+	var body_split := body != null and body.has_meta("orig_mesh")
+	tc.repair()
+	var reset: bool = tc.tail_broken == 0 and not tc.visual.has_meta("tail_r") and lamps != null and lamps.mesh == lm0[0]
+	print("SMOKE TAILLIGHT broke=%s dark=%s dark_r=%s red_l=%s body_split=%s reset=%s ok=%s" % [str(broke), str(dark), str(dark_r), str(red_l), str(body_split), str(reset), str(broke and dark and dark_r and red_l and reset)])
+	remove_child(tc)
+	tc.queue_free()
+	if not (broke and dark and dark_r and red_l and reset):
+		return "taillight: broke=%s dark=%s dark_r=%s red_l=%s reset=%s" % [str(broke), str(dark), str(dark_r), str(red_l), str(reset)]
 	return ""
 
 func _road_detail_test() -> String:
@@ -2372,6 +2497,10 @@ func _smoke() -> void:
 			eco_err = _road_detail_test()   # E4
 		if eco_err == "":
 			eco_err = _tyre_test()   # 12-30: white tyres / huge car pictures
+		if eco_err == "":
+			eco_err = _squares_test()   # 12-31: roundabout islands / Enghelab dome
+		if eco_err == "":
+			eco_err = _taillight_test()   # 12-31: rear lamp breaks on a rear hit and resets on repair
 		if eco_err == "":
 			eco_err = _tex_import_test()   # E5 (reverted: now checks the APK-size-safe lossy import)
 		if eco_err != "":
@@ -3453,9 +3582,25 @@ func _roads_1230_test() -> String:
 	player.global_position = save_pos
 	player.yaw = save_yaw
 	# ---- 5) pedestrian overpasses (built by City.build)
+	# 12-31 (owner: Arash should walk up the stairs and cross on top): collision body + downward rays
+	# confirming a standing surface on the walkway and at the stair foot, middle and top.
+	var op_rays := 0
+	var op_ray_ok: bool = City.overpass_probes.size() >= 4 and City.overpass_col_tris >= 84
+	var op_body := get_node_or_null("PedOverpassBody") as StaticBody3D
+	var op_col_ok: bool = op_body != null and op_body.collision_layer == 1 and op_body.get_child_count() >= City.overpass_piers + 1
+	for pr in City.overpass_probes:
+		var pt: Vector3 = pr[0]
+		var ey: float = float(pr[1])
+		var q := PhysicsRayQueryParameters3D.create(pt + Vector3(0, ey + 1.5, 0), pt + Vector3(0, ey - 1.5, 0))
+		q.collision_mask = 1
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty() and absf((hit["position"] as Vector3).y - ey) < 0.25:
+			op_rays += 1
+		else:
+			op_ray_ok = false
 	var op_ok: bool = City.overpass_count >= 6 and City.overpass_lanes_blocked == 0 and City.overpass_piers >= 12 and City.overpass_tris > 0 \
-		and City.OVERPASS_DEGS.size() == 4 and City.OVERPASS_SPOTS.size() == 6
-	print("SMOKE OVERPASS count=%d piers=%d lanes_blocked=%d tris=%d ok=%s" % [City.overpass_count, City.overpass_piers, City.overpass_lanes_blocked, City.overpass_tris, op_ok])
+		and City.OVERPASS_DEGS.size() == 4 and City.OVERPASS_SPOTS.size() == 6 and op_col_ok and op_ray_ok
+	print("SMOKE OVERPASS count=%d piers=%d lanes_blocked=%d tris=%d col_tris=%d col_body=%s rays=%d/%d ok=%s" % [City.overpass_count, City.overpass_piers, City.overpass_lanes_blocked, City.overpass_tris, City.overpass_col_tris, str(op_col_ok), op_rays, City.overpass_probes.size(), op_ok])
 	if not deck_top_ok:
 		return "deck asphalt top: mesh=%s mat=%s normals=%s uv=%s" % [top != null, mat_ok, nrm_ok, uv_ok]
 	if not pier_ok:
@@ -3463,7 +3608,7 @@ func _roads_1230_test() -> String:
 	if not exit_ok:
 		return "deck exit: dead=%s trapped=%s on_deck=%s clear=%.2f" % [dead_ok, trapped, on_deck, float(dinfo[1])]
 	if not op_ok:
-		return "overpass: count=%d lanes_blocked=%d piers=%d tris=%d" % [City.overpass_count, City.overpass_lanes_blocked, City.overpass_piers, City.overpass_tris]
+		return "overpass: count=%d lanes_blocked=%d piers=%d tris=%d col_tris=%d col_body=%s rays=%d/%d" % [City.overpass_count, City.overpass_lanes_blocked, City.overpass_piers, City.overpass_tris, City.overpass_col_tris, str(op_col_ok), op_rays, City.overpass_probes.size()]
 	return ""
 
 ## 12-31 bundle checks: white reverse lamps on in reverse gear, GTA-style sprint stamina, bouncing pooled

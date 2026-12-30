@@ -308,7 +308,9 @@ static func read_tile(tile_path: String) -> Dictionary:
 
 ## F3 (owner delegated): trees on boulevards and side streets, not on highways or freeways. The kit's
 ## plane trees ("ptree") were placed only on the expressway verges (class 1), so none are planted now.
-const DROP_KINDS := ["ptree"]
+## 12-31: the kit fountains are dropped too: SquareIslands (scripts/square_islands.gd) builds one
+## consistent landscaped island / fountain / monument on every named roundabout, including Enghelab.
+const DROP_KINDS := ["ptree", "fount"]
 
 ## The transform of one placed prop: the kit's models stand on y = 0; the road props sit on the asphalt.
 static func xform(kind: String, it: Array) -> Transform3D:

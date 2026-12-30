@@ -97,6 +97,7 @@ static func build(root: Node3D) -> void:
 	_trees(root)
 	_lamps(root)
 	_ped_overpasses(root)
+	SquareIslands.build(root)   # 12-31: landscaped islands and monuments in every named roundabout
 
 ## 12-30: lightweight pedestrian overpasses («پل هوایی عابر پیاده») over three wide Azadi avenues:
 ## a 3 m concrete walkway across the 30 m avenue on two piers standing on the sidewalks 2.5 m outside
@@ -109,6 +110,12 @@ static var overpass_count := 0
 static var overpass_piers := 0
 static var overpass_lanes_blocked := 0
 static var overpass_tris := 0
+## 12-31 (owner: Arash should walk up the stairs and cross on top): the overpasses now carry a static
+## collision body (walkway top, stair slopes, railings, piers; layer 1) — lanes stay clear (the walkway
+## is 5.5 m up, stairs and piers sit on the sidewalk). `overpass_probes` are [point, expected top y]
+## pairs for the smoke test's downward rays.
+static var overpass_col_tris := 0
+static var overpass_probes: Array = []
 const OVERPASS_DEGS := [2.0, 95.0, 181.0, 289.0]
 const OVERPASS_SPOTS := [[2.0, 51.0], [95.0, 51.0], [181.0, 51.0], [289.0, 51.0], [2.0, 95.0], [289.0, 95.0]]
 const OVERPASS_H := 5.5
@@ -154,8 +161,11 @@ static func _ped_overpasses(root: Node3D) -> void:
 	overpass_piers = 0
 	overpass_lanes_blocked = 0
 	overpass_tris = 0
+	overpass_col_tris = 0
+	overpass_probes = []
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces: Array = []      # collision trimesh (both sides)
 	var hw := Geo.AVENUE_W * 0.5
 	var slab := 0.3
 	var span := hw + 4.0        # walkway end 19 m from the centreline (sidewalk is 15..21 m)
@@ -165,6 +175,10 @@ static func _ped_overpasses(root: Node3D) -> void:
 	var stair_v0 := hw + 2.2
 	var stair_v1 := hw + 4.0
 	var stair_len := 10.0
+	var col_body := StaticBody3D.new()
+	col_body.name = "PedOverpassBody"
+	col_body.collision_layer = 1
+	col_body.collision_mask = 0
 	var conc := Color(0.72, 0.70, 0.66)
 	var steel := Color(0.52, 0.56, 0.60)
 	var step_col := Color(0.62, 0.60, 0.57)
@@ -178,14 +192,33 @@ static func _ped_overpasses(root: Node3D) -> void:
 		c.y = 0.0
 		# walkway slab across the avenue
 		_obox(st, c, dir, perp, ua, span, OVERPASS_H, h1, conc)
-		# steel railings on both long edges of the walkway (+ posts)
+		# walkway top collision (and underside so nothing climbs through the slab)
+		var wt0 := c - dir * ua - perp * span + Vector3(0, h1, 0)
+		var wt1 := c + dir * ua - perp * span + Vector3(0, h1, 0)
+		var wt2 := c + dir * ua + perp * span + Vector3(0, h1, 0)
+		var wt3 := c - dir * ua + perp * span + Vector3(0, h1, 0)
+		faces.append_array([wt0, wt1, wt2, wt0, wt2, wt3])
+		# steel railings on both long edges of the walkway (+ posts) — the beam sits on each edge
 		for s: float in [-1.0, 1.0]:
-			_obox(st, c, dir, perp, 0.06, span, h1 + 0.95, h1 + 1.05, steel)
+			var ru: Vector3 = dir * (s * (ua - 0.06))
+			_obox(st, c + ru, dir, perp, 0.06, span, h1 + 0.95, h1 + 1.05, steel)
+			# railing collision wall along the edge
+			var ra := c + ru - perp * span + Vector3(0, h1, 0)
+			var rb := c + ru + perp * span + Vector3(0, h1, 0)
+			var rt := Vector3(0, 1.05, 0)
+			faces.append_array([ra, rb, rb + rt, ra, rb + rt, ra + rt])
 			for k: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
 				_obox(st, c + dir * (s * (ua - 0.06)) + perp * (k * span), dir, perp, 0.05, 0.05, h1, h1 + 0.95, steel)
 		# two piers on the sidewalks, outside the carriageway
 		for s: float in [-1.0, 1.0]:
-			_obox(st, c + perp * (s * pier_v), dir, perp, 0.35, 0.35, 0.0, OVERPASS_H, conc)
+			var pc := c + perp * (s * pier_v)
+			_obox(st, pc, dir, perp, 0.35, 0.35, 0.0, OVERPASS_H, conc)
+			var pcs := CollisionShape3D.new()
+			var pbox := BoxShape3D.new()
+			pbox.size = Vector3(0.7, OVERPASS_H, 0.7)
+			pcs.shape = pbox
+			pcs.position = pc + Vector3(0, OVERPASS_H * 0.5, 0)
+			col_body.add_child(pcs)
 			overpass_piers += 1
 			if pier_v - 0.35 < hw + 0.5:
 				overpass_lanes_blocked += 1
@@ -198,10 +231,33 @@ static func _ped_overpasses(root: Node3D) -> void:
 				v0 = v1
 				v1 = tv
 			_oslab(st, c, dir, perp, ua, ua + stair_len, h1, 0.05, v0, v1, 0.25, step_col)
+			# stair top collision slope (same quad as the slab's upper face)
+			var sa := c + dir * ua + perp * v0 + Vector3(0, h1, 0)
+			var sb := c + dir * ua + perp * v1 + Vector3(0, h1, 0)
+			var sc2 := c + dir * (ua + stair_len) + perp * v1 + Vector3(0, 0.05, 0)
+			var sd := c + dir * (ua + stair_len) + perp * v0 + Vector3(0, 0.05, 0)
+			faces.append_array([sa, sb, sc2, sa, sc2, sd])
 			var ve: float = s * stair_v1
 			_oslab(st, c, dir, perp, ua, ua + stair_len, h1 + 0.95, 0.95, ve - 0.05, ve + 0.05, 0.08, steel)
+			# outer stair railing collision wall
+			var ta := c + dir * ua + perp * ve + Vector3(0, h1 + 0.95, 0)
+			var tb := c + dir * (ua + stair_len) + perp * ve + Vector3(0, 0.95, 0)
+			var ba := c + dir * ua + perp * ve + Vector3(0, h1, 0)
+			var bb := c + dir * (ua + stair_len) + perp * ve + Vector3(0, 0.05, 0)
+			faces.append_array([ta, tb, bb, ta, bb, ba])
 			if stair_v0 < hw + 0.5:
 				overpass_lanes_blocked += 1
+		if overpass_probes.is_empty():
+			# smoke rays on the first overpass: walkway top, stair foot, stair middle, stair top edge
+			var vmid := stair_v0 + 0.9
+			var sy := func(u: float) -> float:
+				return lerpf(h1, 0.05, clampf((u - ua) / stair_len, 0.0, 1.0))
+			overpass_probes = [
+				[Vector3(c.x, 0, c.z), h1],
+				[c + dir * (ua + stair_len - 0.5) + perp * vmid, sy.call(ua + stair_len - 0.5)],
+				[c + dir * (ua + stair_len * 0.5) + perp * vmid, sy.call(ua + stair_len * 0.5)],
+				[c + dir * (ua + 0.5) + perp * vmid, sy.call(ua + 0.5)],
+			]
 		overpass_count += 1
 	var mesh := st.commit()
 	if mesh.get_surface_count() > 0:
@@ -214,6 +270,16 @@ static func _ped_overpasses(root: Node3D) -> void:
 		mi.material_override = MeshKit.material(0.8)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
+	if not faces.is_empty():
+		var fv := PackedVector3Array(faces)
+		overpass_col_tris = fv.size() / 3
+		var sh := ConcavePolygonShape3D.new()
+		sh.backface_collision = true
+		sh.set_faces(fv)
+		var cs := CollisionShape3D.new()
+		cs.shape = sh
+		col_body.add_child(cs)
+	root.add_child(col_body)
 
 ## Invisible kerb walls (0.5 m high, cars only): the park edge, the outer sidewalk of the ring
 ## (open at the avenue mouths), both sidewalks of every avenue and its planted median.

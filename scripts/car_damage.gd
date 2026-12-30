@@ -282,3 +282,17 @@ static func break_headlight(mi: MeshInstance3D, box: AABB, side: float) -> int:
 	var z_max := box.position.z + box.size.z * 0.2
 	return _split_off(mi, _is_lamp, func(c: Vector3, _n: Vector3) -> bool:
 		return c.z < z_max and c.x * side > box.size.x * 0.12 and c.y < box.position.y + box.size.y * 0.75, broken_lamp_mat())
+
+## 12-31 (owner: rear lamps should break in a rear hit too): tail/brake lamp material in the rear fifth
+## of the car on `side`, split off with the same dark cracked lamp finish as a broken headlight.
+static func _is_tail_lamp(mat: Material) -> bool:
+	if mat == null:
+		return false
+	var n := mat.resource_name.to_lower()
+	return n.begins_with("car_flat_lamp") or n.contains("tail") or n.contains("brake") \
+		or (n.contains("light") and not n.contains("headl"))
+
+static func break_taillight(mi: MeshInstance3D, box: AABB, side: float) -> int:
+	var z_min := box.position.z + box.size.z * 0.78
+	return _split_off(mi, _is_tail_lamp, func(c: Vector3, _n: Vector3) -> bool:
+		return c.z > z_min and c.x * side > box.size.x * 0.12 and c.y < box.position.y + box.size.y * 0.85, broken_lamp_mat())
