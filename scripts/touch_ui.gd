@@ -250,8 +250,8 @@ func _ready() -> void:
 	_add_button("pause", "توقف", Vector2.ZERO, 68, true)
 	_add_button("radio", "رادیو", Vector2(-430, -250), 84)
 	# v9.4 on foot, GTA style: jump above the fire button's left, sprint held under the thumb
-	_add_button("jump", "پرش", Vector2(-300, -250), 92)
-	_add_button("sprint", "دویدن", Vector2(-450, -130), 92)
+	_add_button("jump", "پرش", Vector2(-270, -250), 92)
+	_add_button("sprint", "دویدن", Vector2(-120, -130), 130)   # owner's layout: the big button under the thumb
 	_add_button("double_tip", "دو برابر\nانعام", Vector2(-150, -430), 96)   # H10 (b): only while Store is on
 	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
 	buttons["tskip"].visible = false
@@ -322,6 +322,8 @@ func set_drive_mode(v: bool) -> void:
 	buttons["fire"].visible = not v and fire_allowed
 	buttons["jump"].visible = not v
 	buttons["sprint"].visible = not v
+	if joy_draw:
+		joy_draw.queue_redraw()
 
 ## F3: the «شلیک» button is off the HUD (a courier game on Bazaar); the same button shows only as the
 ## camera («دوربین») while a photo job wants a picture. Main sets this from Main.SHOOT_BUTTON.
@@ -678,7 +680,7 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 			for k in 2:
 				var x0 := c.x + d * (s * (-0.16 + 0.2 * k))
 				var tip := Vector2(x0 + d * s * 0.16, c.y)
-				var t := s * 0.07
+				var t := s * 0.04
 				var top := Vector2(x0 - d * s * 0.06, c.y - s * 0.24)
 				var bot := Vector2(x0 - d * s * 0.06, c.y + s * 0.24)
 				var a := col if k == 1 else Color(col.r, col.g, col.b, col.a * 0.55)
@@ -687,19 +689,27 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 				_tri(verts, cols, tip, bot, bot - Vector2(d * t * 2.0, 0), a)
 				_tri(verts, cols, tip, bot - Vector2(d * t * 2.0, 0), tip - Vector2(d * t * 2.0, 0), a)
 		"gas", "brake":
-			# a pedal: plate with grip ridges, and an arrow (up for gas, down for brake)
-			var w := r.size.x * 0.5
-			var h := r.size.y * (0.56 if id == "gas" else 0.42)
-			var plate := Rect2(c - Vector2(w * 0.5, h * 0.5) + Vector2(0, r.size.y * 0.06), Vector2(w, h))
-			_quad(verts, cols, plate, Color(col.r, col.g, col.b, col.a * 0.30))
-			var n := 5 if id == "gas" else 3
-			for i in n:
-				var y := plate.position.y + plate.size.y * (i + 0.5) / n - 3.0
-				_quad(verts, cols, Rect2(Vector2(plate.position.x + 6.0, y), Vector2(plate.size.x - 12.0, 6.0)), col)
-			var ay := r.position.y + r.size.y * 0.13
-			var dir := -1.0 if id == "gas" else 1.0
-			var tipy := ay + (0.0 if id == "gas" else s * 0.12)
-			_tri(verts, cols, Vector2(c.x, tipy + dir * 0.0), Vector2(c.x - s * 0.13, tipy - dir * s * 0.12), Vector2(c.x + s * 0.13, tipy - dir * s * 0.12), col)
+			# owner's layout (12-30): real pedals. Gas: a tall brushed-metal plate with rows of holes and a
+			# green light bar on top; brake: a wider black rubber plate with ribs and a red bar on top.
+			var gas := id == "gas"
+			var plate := r.grow(-r.size.x * 0.12)
+			plate.position.y += r.size.y * 0.06
+			plate.size.y -= r.size.y * 0.06
+			var face := Color(0.72, 0.74, 0.77, 0.92) if gas else Color(0.13, 0.13, 0.14, 0.92)
+			_quad(verts, cols, plate, face)
+			_quad(verts, cols, Rect2(plate.position, Vector2(plate.size.x * 0.18, plate.size.y)), Color(1, 1, 1, 0.18) if gas else Color(1, 1, 1, 0.06))
+			var lamp := Color(0.25, 0.95, 0.55, 0.95) if gas else Color(1.0, 0.30, 0.26, 0.95)
+			_quad(verts, cols, Rect2(Vector2(c.x - plate.size.x * 0.25, r.position.y + r.size.y * 0.04), Vector2(plate.size.x * 0.5, r.size.y * 0.03)), lamp)
+			if gas:
+				var rows := 5
+				for yy in rows:
+					for xx in 3:
+						var hp := Vector2(plate.position.x + plate.size.x * (0.25 + 0.25 * xx), plate.position.y + plate.size.y * (0.14 + 0.72 * yy / float(rows - 1)))
+						_disc(verts, cols, hp, plate.size.x * 0.075, Color(0.10, 0.11, 0.12, 0.95), 8)
+			else:
+				for k in 6:
+					var y := plate.position.y + plate.size.y * (0.12 + 0.76 * k / 5.0)
+					_quad(verts, cols, Rect2(Vector2(plate.position.x + plate.size.x * 0.1, y - 2.5), Vector2(plate.size.x * 0.8, 5.0)), Color(0.30, 0.30, 0.32, 0.95))
 		"hbrake":
 			# 10bh: handbrake, a ring (the drum) with a bold P inside
 			_arc(verts, cols, c, s * 0.24, s * 0.30, 0.0, TAU, col, 20)
@@ -721,16 +731,18 @@ static func _icon(verts: PackedVector2Array, cols: PackedColorArray, id: String,
 			_quad(verts, cols, Rect2(c + Vector2(-s * 0.06, -s * 0.07), Vector2(s * 0.12, s * 0.22)), col)
 			_quad(verts, cols, Rect2(c + Vector2(-s * 0.24, s * 0.22), Vector2(s * 0.48, s * 0.05)), Color(col.r, col.g, col.b, col.a * 0.6))
 		"sprint":
-			# three chevrons forward (up), fading back, like speed
+			# owner's layout (12-30): three bold gold chevrons pointing right, fading back
 			for k in 3:
-				var y := c.y + s * (0.16 - 0.15 * k)
-				var a := Color(col.r, col.g, col.b, col.a * (0.4 + 0.3 * k))
-				var w := s * 0.22
+				var x0 := c.x + s * (-0.20 + 0.14 * k)
+				var a := Color(GOLD.r + 0.2, GOLD.g + 0.2, GOLD.b + 0.15, col.a * (0.45 + 0.27 * k))
 				var t := s * 0.07
-				_tri(verts, cols, Vector2(c.x - w, y + s * 0.08), Vector2(c.x, y - s * 0.06), Vector2(c.x, y - s * 0.06 + t), a)
-				_tri(verts, cols, Vector2(c.x - w, y + s * 0.08), Vector2(c.x, y - s * 0.06 + t), Vector2(c.x - w, y + s * 0.08 + t), a)
-				_tri(verts, cols, Vector2(c.x + w, y + s * 0.08), Vector2(c.x, y - s * 0.06 + t), Vector2(c.x, y - s * 0.06), a)
-				_tri(verts, cols, Vector2(c.x + w, y + s * 0.08), Vector2(c.x + w, y + s * 0.08 + t), Vector2(c.x, y - s * 0.06 + t), a)
+				var tip := Vector2(x0 + s * 0.12, c.y)
+				var top := Vector2(x0, c.y - s * 0.18)
+				var bot := Vector2(x0, c.y + s * 0.18)
+				_tri(verts, cols, top, tip, tip - Vector2(t * 1.6, 0), a)
+				_tri(verts, cols, top, tip - Vector2(t * 1.6, 0), top - Vector2(t * 1.6, 0), a)
+				_tri(verts, cols, tip, bot, bot - Vector2(t * 1.6, 0), a)
+				_tri(verts, cols, tip, bot - Vector2(t * 1.6, 0), tip - Vector2(t * 1.6, 0), a)
 		"cam":
 			# a camera: body, lens ring, viewfinder bump
 			_quad(verts, cols, Rect2(c + Vector2(-s * 0.26, -s * 0.13), Vector2(s * 0.52, s * 0.32)), Color(col.r, col.g, col.b, col.a * 0.35))
@@ -1006,8 +1018,15 @@ func take_look() -> Vector2:
 	look = Vector2.ZERO
 	return l
 
+## Owner's layout (12-30): on foot the stick shows at rest bottom-left, so the thumb knows where it is.
+const JOY_REST := Vector2(170, -170)
 func _draw_joy() -> void:
 	if joy_index == -1:
+		if not drive_mode and buttons.has("jump") and buttons["jump"].is_visible_in_tree():
+			var o := Vector2(JOY_REST.x, get_viewport().get_visible_rect().size.y + JOY_REST.y)
+			joy_draw.draw_circle(o, JOY_R, Color(0, 0, 0, 0.22))
+			joy_draw.draw_arc(o, JOY_R, 0, TAU, 40, Color(GOLD.r, GOLD.g, GOLD.b, 0.7), 2.0)
+			joy_draw.draw_circle(o, 34, Color(1, 1, 1, 0.30))
 		return
 	if drive_mode and steer_slider:
 		var w := JOY_R * 1.2

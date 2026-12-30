@@ -633,8 +633,12 @@ func animate(delta: float, amount: float, aiming := false) -> void:
 		skel.set_bone_pose_rotation(_arm_bone, rest.slerp(want, aim_w))
 	if gun:
 		gun.visible = aim_w > 0.5
+	# owner's phone test (12-30): standing still he kept one leg forward; the legs now hang straight
+	stand_w = move_toward(stand_w, 1.0 if amount < 0.1 and sit_w <= 0.0 and lean_w <= 0.0 and straddle <= 0.0 else 0.0, delta * 4.0)
 	if sit_w > 0.0 or lean_w > 0.0:
 		_pose_sit()
+	elif stand_w > 0.0:
+		_pose_stand()
 
 # ---- sitting (v9.3): Arash has only walk/run clips, so the seated pose is made here on top of the idle
 # pose: thighs swing forward to the horizontal, shins hang down from the knee, the upper body leans
@@ -667,6 +671,32 @@ func _turn(b: int, parent_g: Transform3D, q: Quaternion, w: float) -> Transform3
 	var r := local.basis.get_rotation_quaternion().slerp(nl, w)
 	skel.set_bone_pose_rotation(b, r)
 	return parent_g * Transform3D(Basis(r).scaled(local.basis.get_scale()), local.origin)
+
+var stand_w := 0.0
+## Standing still: each thigh points straight down (feet a little apart) and the shin follows it.
+func _pose_stand() -> void:
+	var inv := _skel_basis().inverse()
+	var down := (inv * Vector3(0, -1, 0)).normalized()
+	var right := (inv * Vector3(1, 0, 0)).normalized()
+	var hips := skel.find_bone("Hips")
+	if hips < 0:
+		return
+	var hips_g := skel.get_bone_global_pose(skel.get_bone_parent(hips)) * skel.get_bone_pose(hips) if skel.get_bone_parent(hips) >= 0 else skel.get_bone_pose(hips)
+	for side in ["Left", "Right"]:
+		var up := skel.find_bone(side + "UpLeg")
+		var knee := skel.find_bone(side + "Leg")
+		var foot := skel.find_bone(side + "Foot")
+		if up < 0 or knee < 0 or foot < 0:
+			continue
+		var up_g := hips_g * skel.get_bone_pose(up)
+		var knee_g := up_g * skel.get_bone_pose(knee)
+		var cur := (knee_g.origin - up_g.origin).normalized()
+		var want := (down + right * (0.05 if side == "Right" else -0.05)).normalized()
+		up_g = _turn(up, hips_g, Quaternion(cur, want), stand_w)
+		knee_g = up_g * skel.get_bone_pose(knee)
+		var foot_g := knee_g * skel.get_bone_pose(foot)
+		var cur2 := (foot_g.origin - knee_g.origin).normalized()
+		_turn(knee, up_g, Quaternion(cur2, want), stand_w)
 
 func _pose_sit() -> void:
 	var inv := _skel_basis().inverse()

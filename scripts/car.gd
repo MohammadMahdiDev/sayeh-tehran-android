@@ -26,6 +26,17 @@ const YAW_EASE := 10.0
 var handbrake := false        # 10bh: held handbrake (the HUD's P button)
 const HANDBRAKE_DECEL := 9.0  # m/s^2
 const HANDBRAKE_TURN := 1.5   # turn rate factor above 5 m/s (the rear lets go)
+# Owner (12-30, "the handbrake is far too weak; pulled, the rear should come round like a real car"):
+# for the player's car the rear wheels lock: it slows harder, the body yaws HB_SPIN times faster
+# than steering alone (past the tyre grip), and the car keeps travelling the way it was going while
+# the body turns (_travel lags the heading at HB_TRAVEL_RATE rad/s, back at GRIP_TRAVEL_RATE when the
+# lever is let go), so the back slides out. A slide scrubs speed by SLIDE_SCRUB * |sin(slip)|.
+const HB_DECEL_PLAYER := 12.0
+const HB_SPIN := 2.4
+const HB_TRAVEL_RATE := 1.1
+const GRIP_TRAVEL_RATE := 5.0
+const SLIDE_SCRUB := 7.0
+var _travel := Vector3.ZERO    # unit direction the player's car is actually moving (zero: along the body)
 var visual: Node3D
 var roll := 0.0
 
@@ -1097,7 +1108,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	else:
 		speed = move_toward(speed, 0.0, DRAG * delta)
 	if handbrake:
-		speed = move_toward(speed, 0.0, HANDBRAKE_DECEL * delta)
+		speed = move_toward(speed, 0.0, (HB_DECEL_PLAYER if mode == Mode.PLAYER else HANDBRAKE_DECEL) * delta)
 	# Phase 10bg (owner: smoother, more predictable steering): the wheel turns at a speed-dependent rate
 	# (6/s parked down to 2.6/s at top speed; back to centre at 8/s), and the lock shrinks with speed
 	# (full up to 8 m/s, 55% at top speed), so a flick of the thumb at speed no longer snaps the car.
@@ -1119,7 +1130,8 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	# Phase 10al (owner: cars turn too little): full turn rate from 4 m/s (was 6), 2.0 -> 0.95 rad/s (was 1.6 -> 0.7)
 	# 10bl (owner: the 10bg cars turned less; he wants them to turn more): 2.4 -> 1.35 rad/s (was 2.0 -> 0.95)
 	var turn := steer * clampf(absf(speed) / st_ramp, 0.0, 1.0) * lerpf(2.4, 1.35, clampf(absf(speed) / MAX_SPEED, 0.0, 1.0)) * st_low
-	if handbrake and absf(speed) > 5.0:
+	var hb_slide := handbrake and mode == Mode.PLAYER and not is_bike and speed > 5.0
+	if handbrake and absf(speed) > 5.0 and not hb_slide:
 		turn *= HANDBRAKE_TURN
 	# Phase 10ch: the tyres hold only so much sideways pull at speed (per model, CarModels.HANDLING);
 	# in town (under ~15 m/s) the limit opens up so slow corners keep the 10bl turn rate. A cheap car
@@ -1146,8 +1158,12 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 		# Review handling: a lower centre of mass and anti-roll bars (TIP_MARGIN 1.55 -> 1.8) and the
 		# sliding tyres load the body far less (TIP_OVER 0.15 -> 0.05), so a full-lock turn at 60 or 120
 		# km/h no longer rolls an Iranian car; a handbrake turn at speed (the rear lets go) still can.
-		var over_k := TIP_OVER_HB if handbrake else TIP_OVER
+		var over_k := TIP_OVER_HB if handbrake and not hb_slide else TIP_OVER
 		_tip_check(got_lat + maxf(want_lat - got_lat, 0.0) * over_k, turn, hd, delta)
+	if hb_slide:
+		# the locked rear lets go: the body comes round past the grip limit (after the tipping check,
+		# so a handbrake slide does not roll the car)
+		turn *= HB_SPIN
 	# 10bg: the yaw rate itself is eased too, so the body follows the wheels without a jerk
 	yaw_rate = lerpf(yaw_rate, turn * signf(speed if absf(speed) > 0.01 else 1.0), clampf(delta * YAW_EASE, 0.0, 1.0))
 	# a standing car cannot keep yawing (a teleported or stopped car kept its old rate: CI 250 crash test)
@@ -1158,7 +1174,7 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	rotate_y(knock_spin * delta)
 	_surface(delta)
-	velocity = -global_transform.basis.z * speed + knock
+	velocity = _travel_dir(delta, hb_slide) * speed + knock
 	velocity.y = 0.0
 	var before := velocity
 	move_and_slide()
@@ -1166,6 +1182,26 @@ func drive(throttle: float, steer_in: float, delta: float) -> void:
 	_knock_decay(delta)
 	global_position.y = _deck_height(delta) if mode == Mode.PLAYER else 0.0   # roads stage 4b
 	_spin(delta)
+
+## The way the car moves: along the body, except the player's car in a handbrake slide (see HB_SPIN).
+func _travel_dir(delta: float, sliding: bool) -> Vector3:
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	if mode != Mode.PLAYER or speed <= 1.0 or _travel == Vector3.ZERO:
+		_travel = fwd if mode == Mode.PLAYER and sliding and speed > 1.0 else Vector3.ZERO
+		return fwd
+	var slip := _travel.signed_angle_to(fwd, Vector3.UP)
+	if absf(slip) > 1.6:   # teleported, reset or spun round: start again along the body
+		_travel = fwd
+		return fwd
+	var rate := HB_TRAVEL_RATE if sliding else GRIP_TRAVEL_RATE
+	_travel = _travel.rotated(Vector3.UP, clampf(slip, -rate * delta, rate * delta)).normalized()
+	var left := _travel.signed_angle_to(fwd, Vector3.UP)
+	speed = move_toward(speed, 0.0, SLIDE_SCRUB * absf(sin(left)) * delta)
+	if not sliding and absf(left) < 0.01:
+		_travel = Vector3.ZERO
+	return _travel
 
 ## Soft ground (v8): kerbs are bumps, flower beds slow the car to ~5 m/s and get flattened,
 ## lawn slows it a little. Main.surface_at: 0 road, 1 raised walk, 2 grass, 3 flowers.
