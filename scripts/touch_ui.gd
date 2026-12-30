@@ -83,6 +83,9 @@ var btn_styles := {}       # id -> StyleBoxFlat drawn by btn_bg
 ## review H9: the button the practical tutorial points at gets a pulsing gold ring (in the shared
 ## button mesh, no draw call of its own); "" for none.
 var pulse_id := ""
+## 12-31: sprint stamina shown as a thin ring arc round the sprint button (Player writes these every tick)
+var stamina := 1.0
+var stamina_locked := false
 var _bg_sig := -1
 var _bg_mesh: ArrayMesh
 
@@ -574,6 +577,14 @@ func _draw_btn_bg() -> void:
 			_round_rect(verts, cols, r, rad, float(sb.border_width_left) + (1.0 if down else 0.5), fill, edge)
 			if tint.a > 0.0:
 				_round_rect(verts, cols, r.grow(-4.0), maxf(rad - 4.0, 0.0), 3.0, Color(0, 0, 0, 0), Color(tint.r, tint.g, tint.b, 0.9))
+			if id == "sprint" and (stamina < 0.999 or stamina_locked):
+				# 12-31: thin stamina ring round the sprint button: cyan while ok, reddish when spent
+				var sc := Color(0.98, 0.38, 0.28, 0.95) if stamina_locked else (Color(0.42, 0.86, 0.98, 0.95) if stamina < Player.STAMINA_RECOVER else Color(GOLD.r + 0.12, GOLD.g + 0.12, GOLD.b + 0.1, 0.9))
+				var rc: Vector2 = r.get_center()
+				var rr: float = r.size.x * 0.5 + 8.0
+				_arc(verts, cols, rc, rr, rr + 4.5, 0.0, TAU, Color(0, 0, 0, 0.35), 32)
+				if stamina > 0.005:
+					_arc(verts, cols, rc, rr, rr + 4.5, -PI * 0.5, -PI * 0.5 + TAU * clampf(stamina, 0.0, 1.0), sc, 32)
 			if ICONS.has(id):
 				_icon(verts, cols, _icon_key(id), r, Color(1, 1, 1, 0.95 if down else 0.82))
 			if id == pulse_id:
@@ -875,6 +886,8 @@ func _check_btn_bg() -> void:
 			sig = sig * 31 + hash(p.global_position) + hash(p.size)
 	if pulse_id != "":
 		sig = sig * 31 + Time.get_ticks_msec() / 50   # H9: the ring pulses (redrawn 20 times a second)
+	if buttons.has("sprint") and buttons["sprint"].is_visible_in_tree():
+		sig = sig * 31 + int(stamina * 40.0) + (1 if stamina_locked else 0)   # 12-31: stamina ring arc
 	if sig != _bg_sig:
 		_bg_sig = sig
 		btn_bg.queue_redraw()
@@ -1149,6 +1162,8 @@ func _load_settings() -> void:
 	tilt_steer = bool(cf.get_value("controls", "tilt_steer", false))
 	if not station in Music.STATIONS:
 		station = "drive"
+	if station == "local" and not Music.local_available():
+		station = "drive"   # 12-31: the custom radio folder was removed since last run
 	if not OS.is_debug_build():
 		show_stats = false   # H4: the English stats line never shows in a release build
 

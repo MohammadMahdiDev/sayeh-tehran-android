@@ -27,19 +27,97 @@ static func _init_meshes() -> void:
 
 ## owner 12-30: emitters come from a small pool (POOL per kind, reused round robin) instead of a new
 ## node per hit, so back-to-back crashes never build up nodes or particles: at most
-## POOL x (sparks 24 + glass 30 + dust 12) particles alive, whatever the number of hits.
+## POOL x (sparks 20 + glass 30 + dust 12) particles alive, whatever the number of hits.
 const POOL := 3
 static var _pool := {}
 static var _next := {}
 static var created := 0   # emitters ever made (smoke test: stays at most 3 x POOL)
 
-static func _take(kind: String, parent: Node, make: Callable) -> CPUParticles3D:
+## 12-31 (owner: bouncing crash sparks at the impact point): the sparks are a tiny MultiMesh of
+## SPARK_N billboard quads simulated by hand (one draw call per burst) so they really BOUNCE off the
+## road: gravity, then on hitting the road plane the vertical speed flips to 45% and the slide keeps
+## 60%; they die out over LIFE s. Strictly capped: SPARK_N x POOL = 60 spark quads ever alive.
+class SparkBurst extends MultiMeshInstance3D:
+	const SPARK_N := 20
+	const LIFE := 0.8
+	const GRAV := 22.0
+	var pos := PackedVector3Array()
+	var vel := PackedVector3Array()
+	var age := 0.0
+	var floor_y := 0.0
+	var bounces := 0
+	var active := false
+	var tint := Color.WHITE   # current colour of every spark (set in _write; smoke test reads it)
+	var _rng := RandomNumberGenerator.new()
+
+	func fire(at: Vector3, dir: Vector3, strength: float, fy: float) -> void:
+		active = true
+		visible = true
+		age = 0.0
+		bounces = 0
+		floor_y = fy
+		pos.resize(SPARK_N)
+		vel.resize(SPARK_N)
+		var top := 2.2 + minf(strength, 16.0) * 0.3
+		for i in SPARK_N:
+			pos[i] = at + Vector3(_rng.randf_range(-0.18, 0.18), _rng.randf_range(-0.12, 0.12), _rng.randf_range(-0.18, 0.18))
+			var side := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(0.25, 1.0), _rng.randf_range(-1.0, 1.0))
+			vel[i] = (dir * 1.6 + side).normalized() * _rng.randf_range(2.0, top)
+		_write()
+
+	## One simulation step (called from _process, and directly by the smoke test).
+	func step(delta: float) -> void:
+		age += delta
+		for i in pos.size():
+			var v := vel[i]
+			v.y -= GRAV * delta
+			var p := pos[i] + v * delta
+			if p.y < floor_y and v.y < 0.0:
+				p.y = floor_y
+				v.y = -v.y * 0.45
+				v.x *= 0.6
+				v.z *= 0.6
+				bounces += 1
+			pos[i] = p
+			vel[i] = v
+		if age >= LIFE:
+			active = false
+			visible = false
+		else:
+			_write()
+
+	func _write() -> void:
+		if multimesh == null:
+			return
+		var t := clampf(age / LIFE, 0.0, 1.0)
+		var c := Color(1.0, 0.95, 0.7, 1.0).lerp(Color(1.0, 0.45, 0.05, 0.0), t)
+		tint = c
+		var s := 1.0 - 0.45 * t
+		for i in mini(pos.size(), multimesh.instance_count):
+			multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s, s)), pos[i]))
+			multimesh.set_instance_color(i, c)
+
+static func _make_spark(parent: Node) -> SparkBurst:
+	_init_meshes()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _spark_mesh
+	mm.instance_count = SparkBurst.SPARK_N
+	var s := SparkBurst.new()
+	s.multimesh = mm
+	s.custom_aabb = AABB(Vector3(-4000, -50, -4000), Vector3(8000, 500, 8000))
+	s.visible = false
+	return s
+
+static func _take(kind: String, parent: Node, make: Callable) -> Node3D:
 	var arr: Array = _pool.get(kind, [])
 	arr = arr.filter(func(e): return is_instance_valid(e) and e.is_inside_tree())
 	_pool[kind] = arr
 	if arr.size() < POOL:
-		var e: CPUParticles3D = make.call()
-		e.one_shot = true
+		var e: Node3D = make.call()
+		if e is CPUParticles3D:
+			(e as CPUParticles3D).one_shot = true
 		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(e)
 		arr.append(e)
@@ -53,8 +131,12 @@ static func live_particles() -> int:
 	var n := 0
 	for k in _pool:
 		for e in _pool[k]:
-			if is_instance_valid(e) and e.emitting:
+			if not is_instance_valid(e):
+				continue
+			if e is CPUParticles3D and e.emitting:
 				n += e.amount
+			elif e is SparkBurst and e.active:
+				n += SparkBurst.SPARK_N
 	return n
 
 ## `at` the contact point, `centre` the car's centre (sparks fly away from it), `strength` m/s.
@@ -65,28 +147,8 @@ static func burst(parent: Node, at: Vector3, centre: Vector3, strength: float) -
 	var out := at - centre
 	out.y = 0.0
 	out = out.normalized() if out.length() > 0.01 else Vector3.UP
-	var sp := _take("spark", parent, func():
-		var e := CPUParticles3D.new()
-		e.mesh = _spark_mesh
-		e.amount = 24
-		e.explosiveness = 0.95
-		e.lifetime = 0.5
-		e.spread = 55.0
-		e.initial_velocity_min = 3.0
-		e.gravity = Vector3(0, -9.8, 0)
-		e.damping_min = 0.5
-		e.damping_max = 1.0
-		e.scale_amount_min = 0.6
-		e.scale_amount_max = 1.4
-		var ramp := Gradient.new()
-		ramp.set_color(0, Color(1.0, 0.95, 0.7, 1.0))
-		ramp.set_color(1, Color(1.0, 0.45, 0.05, 0.0))
-		e.color_ramp = ramp
-		return e)
-	sp.direction = (out + Vector3(0, 0.6, 0)).normalized()
-	sp.initial_velocity_max = 3.0 + strength * 0.5
-	sp.global_position = at
-	sp.restart()
+	var sp := _take("spark", parent, func(): return _make_spark(parent)) as SparkBurst
+	sp.fire(at, (out + Vector3(0, 0.6, 0)).normalized(), strength, centre.y + 0.06)
 	if strength >= 8.0:
 		_dust(parent, at, out, strength)
 	if strength >= 9.0:
@@ -101,7 +163,7 @@ static func burst(parent: Node, at: Vector3, centre: Vector3, strength: float) -
 			e.gravity = Vector3(0, -12.0, 0)
 			e.angular_velocity_min = -360.0
 			e.angular_velocity_max = 360.0
-			return e)
+			return e) as CPUParticles3D
 		gl.direction = (out + Vector3(0, 0.8, 0)).normalized()
 		gl.initial_velocity_max = 2.5 + strength * 0.25
 		gl.global_position = at + Vector3(0, 0.3, 0)
@@ -142,7 +204,7 @@ static func _dust(parent: Node, at: Vector3, out: Vector3, strength: float) -> v
 		ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.55))
 		ramp.set_color(1, Color(0.55, 0.54, 0.52, 0.0))
 		e.color_ramp = ramp
-		return e)
+		return e) as CPUParticles3D
 	d.direction = (out + Vector3(0, 0.5, 0)).normalized()
 	d.initial_velocity_max = 1.2 + strength * 0.08
 	d.global_position = at + Vector3(0, 0.2, 0)

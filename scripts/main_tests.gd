@@ -3023,6 +3023,13 @@ func _smoke() -> void:
 		print("SMOKE FAIL: " + r1230_err)
 		get_tree().quit(1)
 		return
+	# 12-31 bundle: reverse lamps in gear, sprint stamina, bouncing crash sparks, light hood smoke from
+	# stage 2, and the custom local radio folder
+	var p1231_err := _polish_1231_test()
+	if p1231_err != "":
+		print("SMOKE FAIL: " + p1231_err)
+		get_tree().quit(1)
+		return
 	# 12-30: memory snapshot + the 20 s play trace (user://play_trace.txt) for the next phone run
 	_mem_t = 0.0
 	_mem_trace(0.0)
@@ -3362,6 +3369,8 @@ func _roads_1230_test() -> String:
 	var mat_ok := false
 	var uv_ok := false
 	var nrm_ok := false
+	var wind_ok := false
+	var top_tris := 0
 	if top != null and top.mesh != null and top.mesh.get_surface_count() == 1:
 		mat_ok = top.mesh.surface_get_material(0) == Streamer._road_mat and Streamer._road_mat is ShaderMaterial \
 			and (Streamer._road_mat as ShaderMaterial).shader != null and (Streamer._road_mat as ShaderMaterial).shader.resource_path.ends_with("ground.gdshader")
@@ -3381,8 +3390,32 @@ func _roads_1230_test() -> String:
 				max_v = maxf(max_v, u.y)
 				min_v = minf(min_v, u.y)
 			uv_ok = absf(min_v) < 0.001 and absf(max_v - 15.0) < 0.01
-	var deck_top_ok: bool = top != null and mat_ok and nrm_ok and uv_ok and (Streamer.deck_top_segs - ts0) >= 2
-	print("SMOKE DECKASPHALT mesh=%s mat=%s normals_up=%s uv=%s ok=%s" % [top != null, mat_ok, nrm_ok, uv_ok, deck_top_ok])
+			# 12-31 (invisible bridge top): Godot's FRONT FACE is clockwise — an up-facing PlaneMesh has its
+			# geometric cross (v1-v0)x(v2-v0) pointing DOWN (-Y) while its normal points UP. Every DecksTop
+			# triangle must have that same winding (cross.y < 0), or it is culled from above.
+			wind_ok = true
+			for i in range(0, vs.size() - 2, 3):
+				if (vs[i + 1] - vs[i]).cross(vs[i + 2] - vs[i]).y >= -0.000001:
+					wind_ok = false
+					break
+				top_tris += 1
+	# underside of the deck slab (Decks mesh): every DOWN-facing (normal -Y) triangle must be wound the
+	# same way (its geometric cross then points UP, +Y), so the slab is seen solid from below too
+	var under_tris := 0
+	var under_ok := true
+	var decks_mi := node.get_node_or_null("Decks") as MeshInstance3D
+	if decks_mi != null and decks_mi.mesh != null:
+		for si in decks_mi.mesh.get_surface_count():
+			var da := decks_mi.mesh.surface_get_arrays(si)
+			var dv: PackedVector3Array = da[Mesh.ARRAY_VERTEX]
+			var dn: PackedVector3Array = da[Mesh.ARRAY_NORMAL]
+			for i in range(0, dv.size() - 2, 3):
+				if dn[i].y < -0.99 and dn[i + 1].y < -0.99 and dn[i + 2].y < -0.99:
+					under_tris += 1
+					if (dv[i + 1] - dv[i]).cross(dv[i + 2] - dv[i]).y <= 0.000001:
+						under_ok = false
+	var deck_top_ok: bool = top != null and mat_ok and nrm_ok and uv_ok and wind_ok and top_tris >= 2 and under_tris >= 1 and under_ok and (Streamer.deck_top_segs - ts0) >= 2
+	print("SMOKE DECKASPHALT mesh=%s mat=%s normals_up=%s wind_up=%s tris=%d uv=%s under_tris=%d under_ok=%s ok=%s" % [top != null, mat_ok, nrm_ok, wind_ok, top_tris, uv_ok, under_tris, under_ok, deck_top_ok])
 	var pier_ok: bool = Streamer.piers_on_road == 0 and (Streamer.piers_moved - pm0) >= 1 and (Streamer.piers_built - pb0) >= 2
 	print("SMOKE PIERCLEAR built=%d moved=%d skipped=%d on_road=%d ok=%s" % [Streamer.piers_built - pb0, Streamer.piers_moved - pm0, Streamer.piers_skipped - ps0, Streamer.piers_on_road, pier_ok])
 	# ---- 4) dead car on the synthetic deck: the player can get out onto the deck top
@@ -3431,6 +3464,223 @@ func _roads_1230_test() -> String:
 		return "deck exit: dead=%s trapped=%s on_deck=%s clear=%.2f" % [dead_ok, trapped, on_deck, float(dinfo[1])]
 	if not op_ok:
 		return "overpass: count=%d lanes_blocked=%d piers=%d tris=%d" % [City.overpass_count, City.overpass_lanes_blocked, City.overpass_piers, City.overpass_tris]
+	return ""
+
+## 12-31 bundle checks: white reverse lamps on in reverse gear, GTA-style sprint stamina, bouncing pooled
+## crash sparks, light hood smoke from damage stage 2, and the custom local radio folder.
+func _polish_1231_test() -> String:
+	# ---- 1) reverse lamps: white patches on as soon as reverse is engaged (even at a standstill)
+	var rc := Car.new()
+	add_child(rc)
+	rc.setup("tara", Color(0.9, 0.95, 0.95), false)
+	rc.mode = Car.Mode.PARKED
+	rc.speed = 0.0
+	rc._prev_speed = 0.0
+	rc._brake_hold = 0.0
+	rc._thr = -1.0
+	rc._reverse_lamps()
+	var rev_stand: bool = rc._rev_lamps != null and rc._rev_lamps.visible and not rc._brake_lamps.visible
+	rc._thr = 0.0
+	rc.speed = 0.0
+	rc._prev_speed = 0.0
+	rc._reverse_lamps()
+	var rev_off: bool = rc._rev_lamps != null and not rc._rev_lamps.visible
+	rc.speed = -2.0
+	rc._prev_speed = -2.0
+	rc._reverse_lamps()
+	var rev_roll: bool = rc._rev_lamps != null and rc._rev_lamps.visible
+	rc._thr = 1.0
+	rc.speed = 5.0
+	rc._prev_speed = 5.0
+	rc._brake_hold = 0.0
+	rc._reverse_lamps()
+	var rev_fwd: bool = rc._rev_lamps != null and not rc._rev_lamps.visible
+	var rev_night: bool = rc._rev_lamps != null and not rc._night_nodes.has(rc._rev_lamps)
+	var rev_white := false
+	var rev_face := false
+	var rev_verts := 0
+	if rc._rev_lamps != null and rc._rev_lamps.mesh != null and rc._rev_lamps.mesh.get_surface_count() == 1:
+		var ra := rc._rev_lamps.mesh.surface_get_arrays(0)
+		var rv: PackedVector3Array = ra[Mesh.ARRAY_VERTEX]
+		var rcol: PackedColorArray = ra[Mesh.ARRAY_COLOR] if ra[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		rev_verts = rv.size()
+		rev_white = rcol.size() == rv.size() and rv.size() >= 12
+		for c in rcol:
+			if c.r < 0.95 or c.g < 0.95 or c.b < 0.9:
+				rev_white = false
+				break
+		# facing rear (+Z): Godot's front face is clockwise, the cross points opposite the outward (+Z),
+		# so cross.z < 0 on every triangle
+		rev_face = rv.size() >= 12
+		for i in range(0, rv.size() - 2, 3):
+			if (rv[i + 1] - rv[i]).cross(rv[i + 2] - rv[i]).z >= 0.0:
+				rev_face = false
+				break
+	var rev_ok: bool = rev_stand and rev_off and rev_roll and rev_fwd and rev_night and rev_white and rev_face
+	print("SMOKE REVERSE standstill=%s off=%s rolling=%s fwd_off=%s day_night=%s white=%s faces_rear=%s verts=%d ok=%s" % [rev_stand, rev_off, rev_roll, rev_fwd, rev_night, rev_white, rev_face, rev_verts, rev_ok])
+	remove_child(rc)
+	rc.queue_free()
+	# ---- 2) sprint stamina (player.stamina_step driven directly, deterministic 0.05 s steps)
+	var ps := player.stamina
+	var pe := player.exhausted
+	var psp := player.sprint_s
+	player.stamina = 1.0
+	player.exhausted = false
+	var t_sprint := 0.0
+	var all_fast := true
+	while player.stamina > 0.0 and t_sprint < 30.0:
+		all_fast = all_fast and player.stamina_step(0.05, true, true)
+		t_sprint += 0.05
+	var lock_ok: bool = player.exhausted and player.stamina <= 0.0001 and not player.stamina_step(0.05, true, true)
+	var t_walk := 0.0
+	while player.exhausted and t_walk < 10.0:
+		player.stamina_step(0.05, false, true)
+		t_walk += 0.05
+	var walk_unlock: bool = not player.exhausted and player.stamina_step(0.05, true, true)
+	player.stamina = 0.0
+	player.exhausted = true
+	var t_stand := 0.0
+	var t_full := 0.0
+	var got_unlock := -1.0
+	while player.stamina < 0.999 and t_full < 20.0:
+		player.stamina_step(0.05, false, false)
+		t_full += 0.05
+		if got_unlock < 0.0 and not player.exhausted:
+			got_unlock = t_full
+	var ui_ok := true
+	var ui_ring := false
+	if ui.buttons.has("sprint") and ui.buttons["sprint"].is_visible_in_tree():
+		ui_ring = true
+		ui.stamina = 1.0
+		ui.stamina_locked = false
+		ui._check_btn_bg()
+		var sig_full: int = ui._bg_sig
+		ui.stamina = 0.4
+		ui._check_btn_bg()
+		var sig_mid: int = ui._bg_sig
+		ui.stamina_locked = true
+		ui._check_btn_bg()
+		var sig_lock: int = ui._bg_sig
+		ui.stamina = 1.0
+		ui.stamina_locked = false
+		ui._check_btn_bg()
+		ui_ok = sig_full != sig_mid and sig_mid != sig_lock
+	var st_ok: bool = all_fast and t_sprint >= 6.0 and t_sprint <= 10.0 and lock_ok and walk_unlock and t_walk >= 1.0 and t_walk <= 2.2 \
+		and got_unlock > 0.0 and got_unlock < t_walk and t_full >= 3.5 and t_full <= 6.0 and ui_ok
+	print("SMOKE STAMINA sprint_s=%.2f locked=%s walk_unlock_s=%.2f stand_unlock_s=%.2f full_s=%.2f ui_ring=%s ui_ok=%s ok=%s" % [t_sprint, lock_ok, t_walk, got_unlock, t_full, ui_ring, ui_ok, st_ok])
+	player.stamina = ps
+	player.exhausted = pe
+	player.sprint_s = psp
+	# ---- 3) bouncing crash sparks: one tiny pooled MultiMesh, sparks bounce on the road, capped count
+	var sp_parent := Node3D.new()
+	add_child(sp_parent)
+	for k in 5:
+		CarFx.burst(sp_parent, Vector3(0, 0.55, 0), Vector3(0, 0, 0), 12.0)
+	var sparks: Array = CarFx._pool.get("spark", [])
+	var sb: CarFx.SparkBurst = null
+	if not sparks.is_empty():
+		sb = sparks[int(CarFx._next.get("spark", 0)) % sparks.size()] as CarFx.SparkBurst
+	var sp_cap: bool = sparks.size() <= CarFx.POOL and sb != null and sb.active and sb.multimesh != null and sb.multimesh.instance_count == CarFx.SparkBurst.SPARK_N and sb.multimesh.instance_count <= 20
+	var sp_col := false
+	if sb != null:
+		var c0 := sb.tint
+		sp_col = c0.r > 0.9 and c0.g > 0.35 and c0.g <= c0.r and c0.b < 0.85 and c0.a > 0.5
+	var sp_in := false
+	if sb != null:
+		var a_start: float = sb.tint.a
+		for i in 30:
+			sb.step(0.02)
+		sp_in = sb.bounces > 0 and sb.active and sb.tint.a < a_start
+		for p in sb.pos:
+			if p.y < sb.floor_y - 0.001:
+				sp_in = false
+		for i in 60:
+			sb.step(0.02)
+	var sp_done: bool = sb != null and not sb.active and not sb.visible
+	var sp_live := CarFx.live_particles()
+	var sp_ok: bool = sp_cap and sp_col and sp_in and sp_done and sp_live <= CarFx.POOL * 62
+	print("SMOKE SPARK pooled=%d cap=%s color=%s bounces=%d on_road=%s done=%s live=%d ok=%s" % [sparks.size(), sp_cap, sp_col, sb.bounces if sb != null else 0, sp_in, sp_done, sp_live, sp_ok])
+	remove_child(sp_parent)
+	sp_parent.queue_free()
+	# ---- 4) light hood smoke from damage stage 2, greyer at 3, dark at 4, gone on repair
+	var hc := Car.new()
+	add_child(hc)
+	hc.setup("tara", Color(0.8, 0.8, 0.8), false)
+	hc.mode = Car.Mode.PARKED
+	hc.damage_level = 2
+	hc._show_damage()
+	var h2: bool = hc._smoke != null and hc._smoke.emitting and hc._smoke.amount == 8 and hc._smoke.color.r > 0.8 and hc._smoke.color.a < 0.6 and hc._smoke.scale_amount_max <= 1.05
+	var a2: int = hc._smoke.amount if hc._smoke != null else 0
+	var c2: Color = hc._smoke.color if hc._smoke != null else Color.BLACK
+	hc.damage_level = 3
+	hc._show_damage()
+	var h3: bool = hc._smoke != null and hc._smoke.emitting and hc._smoke.amount == 24 and hc._smoke.color.r > 0.5 and hc._smoke.color.r < 0.7
+	hc.damage_level = 4
+	hc._show_damage()
+	var h4: bool = hc._smoke != null and hc._smoke.emitting and hc._smoke.amount == 40 and hc._smoke.color.r < 0.2
+	hc.repair()
+	var h0: bool = hc._smoke == null
+	var hood_ok: bool = h2 and h3 and h4 and h0
+	print("SMOKE HOODSMOKE stage2=%s (amount=%d col=%s) stage3=%s stage4=%s repaired=%s ok=%s" % [h2, a2, c2, h3, h4, h0, hood_ok])
+	remove_child(hc)
+	hc.queue_free()
+	# ---- 5) custom local radio: empty folder = silent no-op; a dropped wav is listed and played
+	DirAccess.make_dir_recursive_absolute("user://radio")
+	var wpath := "user://radio/_smoke_tone.wav"
+	var base_n := Music.local_tracks().size()
+	var wav := PackedByteArray()
+	wav.resize(44 + 800)
+	wav.fill(0)
+	wav.encode_u32(0, 0x46464952)   # RIFF
+	wav.encode_u32(4, 36 + 800)
+	wav.encode_u32(8, 0x45564157)    # WAVE
+	wav.encode_u32(12, 0x20746D66)   # fmt 
+	wav.encode_u32(16, 16)
+	wav.encode_u16(20, 1)            # PCM
+	wav.encode_u16(22, 1)            # mono
+	wav.encode_u32(24, 8000)
+	wav.encode_u32(28, 16000)
+	wav.encode_u16(32, 2)
+	wav.encode_u16(34, 16)
+	wav.encode_u32(36, 0x61746164)   # data
+	wav.encode_u32(40, 800)
+	var wf := FileAccess.open(wpath, FileAccess.WRITE)
+	wf.store_buffer(wav)
+	wf.close()
+	Music.refresh_local()
+	var found := Music.local_tracks().has(wpath)
+	var enter_ok := Music.next_station("east") == "local"
+	var pl := Music.stream("local") as AudioStreamPlaylist
+	var pl_ok: bool = pl != null and pl.stream_count >= 1 and pl.get_list_stream(0) != null
+	var leave_ok := Music.next_station("local") == ""
+	DirAccess.remove_absolute(wpath)
+	Music.refresh_local()
+	var gone := not Music.local_tracks().has(wpath) and Music.local_tracks().size() == base_n
+	var silent_ok := true
+	if base_n == 0:
+		silent_ok = Music.stream("local") == null and Music.next_station("east") == "" and Music.next_station("drive") == "chase" and Music.next_station("") == "calm"
+	var mm := Music.new()
+	add_child(mm)
+	mm.play("local")
+	var noop_ok: bool = mm.current == ""
+	mm.play("east")
+	var east_ok: bool = mm.current == "east"
+	mm.play("")
+	remove_child(mm)
+	mm.queue_free()
+	Music.refresh_local()
+	var radio_ok: bool = found and enter_ok and pl_ok and leave_ok and gone and silent_ok and noop_ok and east_ok
+	print("SMOKE RADIOLOCAL base=%d found=%s enter=%s playlist=%s leave=%s gone=%s empty_noop=%s east=%s ok=%s" % [base_n, found, enter_ok, pl_ok, leave_ok, gone, silent_ok and noop_ok, east_ok, radio_ok])
+	if not rev_ok:
+		return "reverse lamps: stand=%s off=%s rolling=%s fwd=%s night=%s white=%s face=%s" % [rev_stand, rev_off, rev_roll, rev_fwd, rev_night, rev_white, rev_face]
+	if not st_ok:
+		return "stamina: sprint=%.2f walk=%.2f stand=%.2f full=%.2f ui=%s" % [t_sprint, t_walk, got_unlock, t_full, ui_ok]
+	if not sp_ok:
+		return "crash sparks: cap=%s color=%s bounce=%s done=%s live=%d" % [sp_cap, sp_col, sp_in, sp_done, sp_live]
+	if not hood_ok:
+		return "hood smoke: stage2=%s stage3=%s stage4=%s repaired=%s" % [h2, h3, h4, h0]
+	if not radio_ok:
+		return "local radio: found=%s enter=%s playlist=%s leave=%s gone=%s empty=%s east=%s" % [found, enter_ok, pl_ok, leave_ok, gone, silent_ok and noop_ok, east_ok]
 	return ""
 
 ## F2: no car shows a light on its roof (it read as a police beacon): every built car model's head, tail

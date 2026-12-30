@@ -414,7 +414,7 @@ static func _paint_mat_for(src: BaseMaterial3D) -> ShaderMaterial:
 	return m
 
 ## Shows the damage of the current stage: paint (shader) on the body and doors, glass and lamp at
-## stage 2, bonnet at 3, bent wheel at 4, engine smoke.
+## stage 2 (plus a light hood smoke wisp), bonnet at 3, bent wheel at 4, engine smoke.
 func _show_damage() -> void:
 	var box: AABB = visual.get_meta("box") if visual.has_meta("box") else AABB(Vector3(-half_w, 0, -half_l), Vector3(half_w * 2, 1.4, half_l * 2))
 	var hits := PackedVector4Array()
@@ -458,13 +458,15 @@ func _show_damage() -> void:
 		_smoke = _make_smoke()
 		_smoke.position = Vector3(0, 0.95, -half_l * 0.72)
 		add_child(_smoke)
-	# smoke from stage 3: grey and steady, then thick and dark (stage 4 and a dead engine)
+	# 12-31 (owner): a light thin grey-white wisp from stage 2, grey and steady at stage 3, then thick
+	# and dark (stage 4 and a dead engine)
 	# (CPU particles: the GPU ones did not show in the CI renderer and cost a shader compile on phones)
-	_smoke.emitting = damage_level >= 3
-	_smoke.amount = [1, 1, 1, 24, 40][damage_level]
-	_smoke.color = [Color.WHITE, Color.WHITE, Color.WHITE, Color(0.6, 0.6, 0.6, 0.6), Color(0.12, 0.12, 0.12, 0.85)][damage_level]
-	_smoke.initial_velocity_max = 1.4 if damage_level < 4 else 2.4
-	_smoke.scale_amount_max = 1.6 if damage_level < 4 else 2.4
+	_smoke.emitting = damage_level >= 2
+	_smoke.amount = [1, 1, 8, 24, 40][damage_level]
+	_smoke.color = [Color.WHITE, Color.WHITE, Color(0.86, 0.86, 0.86, 0.42), Color(0.6, 0.6, 0.6, 0.6), Color(0.12, 0.12, 0.12, 0.85)][damage_level]
+	_smoke.initial_velocity_min = 0.3 if damage_level < 3 else 0.6
+	_smoke.initial_velocity_max = 0.85 if damage_level < 3 else (1.4 if damage_level < 4 else 2.4)
+	_smoke.scale_amount_max = 1.0 if damage_level < 3 else (1.6 if damage_level < 4 else 2.4)
 
 var _shake_last := -1.0
 func _hood_shake(v: float) -> void:
@@ -773,9 +775,11 @@ func _lamp_meshes_for() -> Array:
 		var bk := 1.15
 		MeshKit.quad(bs, Vector3(x - fx * bk, y - fy * bk, bz + 0.003), Vector3(x + fx * bk, y - fy * bk, bz + 0.003), Vector3(x + fx * bk, y + fy * bk, bz + 0.003), Vector3(x - fx * bk, y + fy * bk, bz + 0.003), Vector3.BACK, Color(1.0, 0.06, 0.04))
 		if not is_bike:
+			# 12-31: paired crisp white reversing patches, a hair behind the brake patch (0.0075 > the
+			# brake patch's 0.007) so they always draw over the red one when reverse is engaged
 			var rx := x * 0.55
-			var rz := _shell_z(pts, rx, y, false, hi.z, 0.07, 0.05) + 0.006
-			MeshKit.quad(rv, Vector3(rx - 0.07, y - 0.05, rz), Vector3(rx + 0.07, y - 0.05, rz), Vector3(rx + 0.07, y + 0.05, rz), Vector3(rx - 0.07, y + 0.05, rz), Vector3.BACK, Color(1.0, 1.0, 1.0))
+			var rz := _shell_z(pts, rx, y, false, hi.z, 0.075, 0.055) + 0.0075
+			MeshKit.quad(rv, Vector3(rx - 0.075, y - 0.055, rz), Vector3(rx + 0.075, y - 0.055, rz), Vector3(rx + 0.075, y + 0.055, rz), Vector3(rx - 0.075, y + 0.055, rz), Vector3.BACK, Color(1.0, 1.0, 0.97))
 	var m := st.commit()
 	m.surface_set_material(0, _lamp_material())
 	var r: ArrayMesh = null
@@ -890,11 +894,13 @@ func sync_lamps() -> void:
 			if cur != want:
 				mi.set_surface_override_material(s, want)
 
-## Reversing lamps follow the gear: on while the car rolls backwards (checked every physics frame,
-## one compare; the visibility is written only when it changes).
+## Reversing lamps follow the gear: on while the car rolls backwards, and (owner 12-31: «دنده عقب ک
+## میزنی چراغ سفید عقب روشن بشه») as soon as reverse is engaged — the brake/reverse pedal held with
+## the car stopped or moving back — so the white lamps come on at the moment of shifting, not later
+## (checked every physics frame, one compare; the visibility is written only when it changes).
 func _reverse_lamps() -> void:
 	if _rev_lamps:
-		var on := speed < -0.3 and not dead
+		var on := (speed < -0.3 or (_thr < -0.05 and speed <= 0.3)) and not dead
 		if _rev_lamps.visible != on:
 			_rev_lamps.visible = on
 	# Phase 10c: brake lamps, day and night: on while the car slows harder than rolling (pedal or

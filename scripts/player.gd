@@ -20,6 +20,32 @@ const CLIP_WALK := 1.45
 const CLIP_RUN := 3.9
 const GRAVITY := 20.0
 const SPRINT := 7.6      # v9.4: held sprint button (GTA style), the run clip played faster
+## 12-31 (owner: «ارش ک میدونِه خیلی توان داره، ی چیزی بذار ک تا ی حدی بتونه سریع بدوئه مثل جی تی ای»):
+## GTA-style sprint stamina 0..1. A full charge is ~8.3 s of sprinting; walking refills it in ~6 s,
+## standing in ~4.5 s. At 0 the sprint is locked out until it recovers past STAMINA_RECOVER (no
+## on/off stutter every frame).
+const STAMINA_DRAIN := 0.12
+const STAMINA_REGEN_WALK := 0.16
+const STAMINA_REGEN_STAND := 0.22
+const STAMINA_RECOVER := 0.25
+var stamina := 1.0
+var exhausted := false   # sprint locked until stamina >= STAMINA_RECOVER
+var sprint_s := 0.0      # smoke: total seconds sprinted
+## One step of the stamina clock. `trying` = sprint held with the stick pushed; `moving` = on foot and
+## walking/running. Returns true when the sprint speed may be used this frame. Called from
+## _physics_process (and directly by the smoke test).
+func stamina_step(delta: float, trying: bool, moving: bool) -> bool:
+	var can := trying and not exhausted and stamina > 0.0
+	if can:
+		stamina = maxf(stamina - STAMINA_DRAIN * delta, 0.0)
+		sprint_s += delta
+		if stamina <= 0.0:
+			exhausted = true
+	else:
+		stamina = minf(stamina + (STAMINA_REGEN_WALK if moving else STAMINA_REGEN_STAND) * delta, 1.0)
+		if exhausted and stamina >= STAMINA_RECOVER:
+			exhausted = false
+	return can
 const JUMP_V := 7.0      # owner 12-30: clears a road rail or a low wall (about 1.2 m high, 0.7 s in the air)
 var _jump_req := false
 var _deck_stand := false   # 12-30: on foot on a bridge deck (standing on Streamer's deck surface)
@@ -155,7 +181,8 @@ func _physics_process_timed(delta: float) -> void:
 					amount = 0.6
 		# Walk speed follows the stick gently, run is a separate gait; the clip's play rate follows
 		# the real ground speed so the feet do not slide (phone test: movement looked jerky).
-		var sprinting := ui != null and ui.is_held("sprint") and amount > 0.12 and not talking
+		var want_sprint := ui != null and ui.is_held("sprint") and amount > 0.12 and not talking
+		var sprinting := stamina_step(delta, want_sprint, amount > 0.12)
 		var spd := WALK * clampf(amount / 0.6, 0.45, 1.0) if amount < 0.75 else RUN
 		if sprinting:
 			spd = SPRINT
@@ -230,6 +257,11 @@ func _physics_process_timed(delta: float) -> void:
 				step_sfx.play()
 		rig.global_position = global_position + Vector3(0, 1.65, 0) + Basis(Vector3.UP, yaw) * Vector3(0.45, 0, 0)
 		arm.spring_length = lerpf(arm.spring_length, 4.2, clampf(delta * 3.0, 0.0, 1.0))
+	if car != null:
+		stamina_step(delta, false, false)   # 12-31: the stamina clock refills while driving too
+	if ui != null:
+		ui.stamina = stamina
+		ui.stamina_locked = exhausted
 	rig.rotation = Vector3(pitch, yaw, 0)
 	# short camera shake after a crash
 	# owner 12-30: the shake follows the hit's direction and dies away (a damped swing along the

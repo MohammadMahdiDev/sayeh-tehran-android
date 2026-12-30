@@ -8,10 +8,15 @@ extends Node
 
 ## Phase 10ag: "east" is a playlist of four CC0 tracks with an eastern feel (assets/music/radio_1..4.ogg,
 ## opengameart.org, credited in the title credits), played in turn with a 2 s crossfade.
-const STATIONS := ["calm", "drive", "chase", "east", ""]
-const STATION_FA := {"calm": "آرام", "drive": "رانندگی", "chase": "تعقیب", "east": "شرقی", "": "خاموش"}
+const STATIONS := ["calm", "drive", "chase", "east", "local", ""]
+const STATION_FA := {"calm": "آرام", "drive": "رانندگی", "chase": "تعقیب", "east": "شرقی", "local": "خودم", "": "خاموش"}
 const RADIO_TRACKS := 4
 const FADE := 2.0
+## 12-31 (owner: custom radio): local tracks the owner drops in himself — .ogg/.mp3/.wav files in
+## res://assets/radio/ (bundled build) or user://radio/ (copied to the phone). No audio is bundled for
+## this; an empty folder is a silent no-op and the «خودم» station is skipped in the radio cycle.
+const LOCAL_DIRS := ["res://assets/radio", "user://radio"]
+const LOCAL_EXT := ["ogg", "mp3", "wav"]
 
 var _a: AudioStreamPlayer
 var _b: AudioStreamPlayer
@@ -33,6 +38,10 @@ func _player() -> AudioStreamPlayer:
 	return p
 
 static func stream(name: String) -> AudioStream:
+	if name == "local":
+		if not _streams.has(name):
+			_streams[name] = _local_playlist()   # null when the folders are empty (cached, no rescan a frame)
+		return _streams[name]
 	if name == "east" and not _streams.has(name):
 		var pl := AudioStreamPlaylist.new()
 		pl.stream_count = RADIO_TRACKS
@@ -48,6 +57,69 @@ static func stream(name: String) -> AudioStream:
 		_streams[name] = s
 	return _streams[name]
 
+## Local .ogg/.mp3/.wav files the owner dropped in (res://assets/radio and user://radio), sorted.
+static func local_tracks() -> Array:
+	var out: Array = []
+	for dir: String in LOCAL_DIRS:
+		if not DirAccess.dir_exists_absolute(dir):
+			continue
+		var d := DirAccess.open(dir)
+		if d == null:
+			continue
+		var names := Array(d.get_files())
+		names.sort()
+		for f in names:
+			var fn := String(f)
+			if fn.ends_with(".import"):
+				fn = fn.trim_suffix(".import")
+			if not fn.get_extension().to_lower() in LOCAL_EXT:
+				continue
+			var path := dir + "/" + fn
+			if not out.has(path):
+				out.append(path)
+	return out
+
+static func local_available() -> bool:
+	return not local_tracks().is_empty()
+
+## The next station after `cur` in the radio button's cycle; skips «خودم» when its folder is empty.
+static func next_station(cur: String) -> String:
+	var i := STATIONS.find(cur)
+	var has_local := local_available()
+	for k in STATIONS.size():
+		i = (i + 1) % STATIONS.size()
+		if String(STATIONS[i]) != "local" or has_local:
+			return STATIONS[i]
+	return ""
+
+## Drops the cached custom playlist (the radio button calls it after new files were added).
+static func refresh_local() -> void:
+	_streams.erase("local")
+
+static func _local_playlist() -> AudioStream:
+	var streams: Array = []
+	for path: String in local_tracks():
+		var s: AudioStream = null
+		if path.begins_with("res://"):
+			s = load(path) as AudioStream
+		else:
+			match path.get_extension().to_lower():
+				"ogg": s = AudioStreamOggVorbis.load_from_file(path)
+				"mp3": s = AudioStreamMP3.load_from_file(path)
+				"wav": s = AudioStreamWAV.load_from_file(path)
+		if s != null:
+			streams.append(s)
+	if streams.is_empty():
+		return null
+	var pl := AudioStreamPlaylist.new()
+	pl.stream_count = streams.size()
+	for i in streams.size():
+		pl.set_list_stream(i, streams[i])
+	pl.loop = true
+	pl.shuffle = false
+	pl.fade_time = 2.0
+	return pl
+
 var current: String:
 	get:
 		return _cur
@@ -60,6 +132,10 @@ const LEVEL_DB := -6.0
 func play(name: String) -> void:
 	if name == _cur:
 		return
+	if name != "" and stream(name) == null:
+		name = ""   # 12-31: an empty custom-radio folder stays silent, never an error
+		if name == _cur:
+			return
 	_cur = name
 	var t := _a
 	_a = _b

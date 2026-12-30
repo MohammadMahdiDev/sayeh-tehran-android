@@ -1101,6 +1101,11 @@ static func _obox(st: SurfaceTool, c: Vector3, ux: Vector3, uz: Vector3, hx: flo
 
 ## Two triangles of the deck's asphalt top: flat UP normal (no twisted smooth normals across bends),
 ## vertex colour ASPHALT_TONE (same as the ground roads) and continuous UVs (u across, v along / 4).
+## 12-31 (owner's screenshot 1000103008: driving on air between the parapets, the deck top invisible):
+## Godot's front faces are CLOCKWISE — an up-facing mesh (PlaneMesh) has its geometric cross
+## (v1-v0)x(v2-v0) pointing DOWN (-Y), while the vertex NORMAL still points UP. The old test kept the
+## cross UP, so the whole top was back-face culled from above. Now the cross is forced DOWN (front seen
+## from above) exactly like MeshKit.tri does with its outward hint.
 static func _deck_top_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
 		ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
 	for tri: Array in [[a, b, c, ua, ub, uc], [a, c, d, ua, uc, ud]]:
@@ -1110,7 +1115,7 @@ static func _deck_top_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, 
 		var t0: Vector2 = tri[3]
 		var t1: Vector2 = tri[4]
 		var t2: Vector2 = tri[5]
-		if (p1 - p0).cross(p2 - p0).y < 0.0:
+		if (p1 - p0).cross(p2 - p0).y > 0.0:
 			var tp := p1
 			p1 = p2
 			p2 = tp

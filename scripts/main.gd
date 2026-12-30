@@ -2539,8 +2539,8 @@ func _on_button(id: String) -> void:
 				player.car.honk()
 		"radio":
 			if player.car:
-				var i := (Music.STATIONS.find(ui.station) + 1) % Music.STATIONS.size()
-				ui.station = Music.STATIONS[i]
+				Music.refresh_local()   # 12-31: picks up files the owner just added to the custom radio folder
+				ui.station = Music.next_station(ui.station)
 				ui._save_settings()
 				ui.set_button_text("radio", "رادیو\n" + Music.STATION_FA[ui.station])
 				say("رادیو: " + Music.STATION_FA[ui.station], 1.5)
