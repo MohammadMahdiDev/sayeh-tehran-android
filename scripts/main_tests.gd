@@ -2230,11 +2230,11 @@ func _plates_test() -> String:
 	if tcell >= 0:
 		var tcol := tcell % CarPlate.COLS
 		var trow := tcell / CarPlate.COLS
-		var tp := img.get_pixel(tcol * (cw + gap) + cw - 12, trow * (chh + gap) + 9)
+		var tp := img.get_pixel(tcol * (cw + gap) + 40, trow * (chh + gap) + 6)
 		taxi_ok = tcell >= CarPlate.TAXI_FIRST and tp.r > 0.75 and tp.g > 0.55 and tp.b < 0.35
 	var rcol := 0
 	var rrow := 0
-	var rp := img.get_pixel(rcol * (cw + gap) + cw - 12, rrow * (chh + gap) + 9)
+	var rp := img.get_pixel(rcol * (cw + gap) + 40, rrow * (chh + gap) + 6)
 	reg_ok = rp.r > 0.75 and rp.g > 0.75 and rp.b > 0.65
 	var taxi_good: bool = tmi != null and tmi.mesh != null and tmi.mesh.get_surface_count() == 1
 	remove_child(tc)
