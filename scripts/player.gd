@@ -406,6 +406,7 @@ func _throw_off(strength: float) -> void:
 	_free_from(c)
 	collision_mask_off_for(c)
 	global_position = c.global_position + Vector3(0, 0.6, 0) + fwd * 0.8
+	reset_physics_interpolation()   # 12-31 deep audit: thrown from the car by a deferred call (outside the physics tick)
 	velocity = fwd * clampf(strength * 0.55, 3.0, 9.0) + Vector3(0, 3.2, 0)
 	down_t = DOWN_TIME
 	_roll = 0.0
@@ -807,6 +808,7 @@ func leave(instant := false) -> void:
 	var out := _exit_spot(c)
 	if instant:
 		global_position = out
+		reset_physics_interpolation()   # 12-31 deep audit: a teleport from the HUD signal (outside the physics tick) must not glide
 		_free_from(c)
 		return
 	if c.is_bike:
@@ -824,6 +826,7 @@ func leave(instant := false) -> void:
 		# 12-30: both doors tight against the parapets: step out behind or in front on the deck
 		# (no door swing needed at the edge); never leave the player stuck inside the car
 		global_position = out
+		reset_physics_interpolation()   # 12-31 deep audit: teleport outside the physics tick: no interpolated glide
 		busy = 0.0
 		_tr = {}
 		_steps = []

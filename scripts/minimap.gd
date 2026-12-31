@@ -144,7 +144,9 @@ func _signature() -> Array:
 	if not missions.is_empty():
 		sig.append(missions[0])
 	if goal != Vector3.INF or waypoint != Vector3.INF:
-		sig.append(int(distance_left()) if distance_left() < 1000.0 else int(distance_left() / 100.0))
+		# 12-31 deep audit: distance_left walks the whole route; it was called up to three times a frame
+		var dl := distance_left()
+		sig.append(int(dl) if dl < 1000.0 else int(dl / 100.0))
 	if streamer:
 		sig.append(streamer.bake_count)
 	return sig

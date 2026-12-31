@@ -587,6 +587,10 @@ func reset_to_road() -> void:
 	var r := space.intersect_ray(down)
 	p.y = (r["position"] as Vector3).y + 0.05 if not r.is_empty() else maxf(p.y, 0.0)
 	global_transform = Transform3D(Basis(Vector3.UP, yaw), p)
+	# 12-31 deep audit: the reset button runs from the HUD's signal (in _process, outside the physics tick);
+	# with H2 physics interpolation on, a transform written there is reached by the renderer as a slide
+	# from the old place over one tick. Reset the interpolation so the car is simply there.
+	reset_physics_interpolation()
 	fallen = false
 	flipped = false
 	_tip_t = 0.0

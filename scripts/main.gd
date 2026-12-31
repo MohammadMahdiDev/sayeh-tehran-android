@@ -2811,6 +2811,9 @@ func blocked_ahead(c: Car) -> bool:
 ## Phase 10v2 (queues): the nearest thing ahead in this car's lane within LEAD_M, as
 ## Vector3(distance, its speed, 1 if it is the player else 0); x is -1 when the way is clear.
 const LEAD_M := 22.0
+## 12-31 deep audit: shared empty cell for the 3x3 look-up below (an `[]` literal made a new Array for
+## every empty neighbour cell of every traffic car on every physics tick); it is never written to.
+const NO_CELL: Array = []
 func lead_ahead(c: Car) -> Vector3:
 	var fwd := -c.global_transform.basis.z
 	var pos := c.global_position
@@ -2840,7 +2843,7 @@ func lead_ahead(c: Car) -> Vector3:
 	var hw := 2.2 + minf(absf(c._side - c._side_want), 1.6) if c._side >= 0.0 else 2.2
 	for gx in range(cx - 1, cx + 2):
 		for gz in range(cz - 1, cz + 2):
-			var cell: Array = _lead_grid.get(Vector2i(gx, gz), [])
+			var cell: Array = _lead_grid.get(Vector2i(gx, gz), NO_CELL)
 			for t: Car in cell:
 				if t == c or (t.lane_grow != c.lane_grow and t.rejoin >= 1.0 and c.rejoin >= 1.0):
 					continue

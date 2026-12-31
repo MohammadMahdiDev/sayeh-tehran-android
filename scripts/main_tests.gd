@@ -2,6 +2,10 @@ extends "res://scripts/main_bench.gd"
 ## Phase 10aq: split out of main.gd (no change in behaviour): the smoke test (--smoke, which must print
 ## SMOKE OK in CI) and every check it runs. main.tscn runs this script; the game itself is main.gd.
 
+## 12-31 deep audit: start of _smoke in milliseconds, printed as SMOKE TIME at the end (the CI job
+## kills the smoke at 300 s: this line tells at a glance how much headroom a runner had).
+var smoke_t0 := 0
+
 ## Physics acceptance (v6 stage 1), simulated at 60 Hz without rendering: 3 minutes of hard
 ## driving round the ring and up the avenues must never put the car's centre on a kerb-guarded
 ## zone; a car aimed at a trunk and at a lamp pole must stop in front of it.
@@ -199,11 +203,13 @@ func _queue_test() -> String:
 	var closest := 99.0
 	# Phase 10am: up to 3 s more while the follower is still creeping in (with the 2 s shorter
 	# get-out the ring pair picked here changed and one still rolled at 0.6 m/s at frame 360)
+	# 12-31 deep audit (smoke time: CI's 300 s): the floor before an early stop is 8 s instead of 12 s;
+	# a follower that is still creeping in runs to the same 540-frame cap as before
 	for i in 540:
 		await get_tree().physics_frame
 		lead.speed = 0.0
 		closest = minf(closest, fol.global_position.distance_to(lead.global_position))
-		if i >= 359 and fol.speed <= 0.3:
+		if i >= 240 and fol.speed <= 0.3:
 			break
 	var gap := fol.global_position.distance_to(lead.global_position)
 	print("QUEUE: follower stopped %.1f m behind (closest %.1f), speed %.1f m/s" % [gap, closest, fol.speed])
@@ -285,6 +291,53 @@ func _steer_test() -> String:
 	c.mode = keep_mode
 	c.no_tip = false
 	return out
+
+## 12-31 deep audit: the «برگرداندن» (reset) button of the HUD calls Car.reset_to_road. Checked here for
+## the first time: a car nose-to-tail 0.5 m behind a parked car is backed off 2 m (the ray ahead hits
+## that car), its speed, knock and spin are cleared, it sits on the ground from the downward ray (not
+## sunk into the road and not on a stale y) — and the transform written from outside the physics tick
+## (the button's signal runs in _process) resets the physics interpolation, so the interpolated body
+## cannot glide over the map for a frame.
+func _reset_test() -> String:
+	var c: Car = cars[2]
+	var tgt: Car = cars[0]
+	var keep := c.global_transform
+	var keep_mode := c.mode
+	var keep_speed := c.speed
+	var keep_knock := c.knock
+	var keep_spin := c.knock_spin
+	var keep_flipped := c.flipped
+	var tb := tgt.global_transform
+	var fwd := -tb.basis.z
+	var gap := c.half_l + tgt.half_l + 0.5
+	c.mode = Car.Mode.PARKED
+	c.flipped = false
+	c.global_transform = Transform3D(tb.basis, tb.origin - fwd * gap)
+	c.speed = 14.0
+	c.knock = Vector3(2.0, 0.0, 1.0)
+	c.knock_spin = 0.5
+	c.velocity = Vector3.ZERO
+	await get_tree().physics_frame   # the physics server sees the placed car before the rays
+	var p0 := c.global_position
+	c.reset_to_road()
+	var moved := c.global_position.distance_to(p0)
+	var back := (c.global_position - p0).dot(-fwd)
+	var y := c.global_position.y
+	var ok: bool = absf(moved - 2.0) < 0.15 and absf(back - 2.0) < 0.15 and absf(y) < 1.0 \
+		and c.speed == 0.0 and c.knock == Vector3.ZERO and c.knock_spin == 0.0 and not c.flipped and not c.fallen \
+		and is_zero_approx(c.visual.position.y)
+	print("SMOKE RESET moved=%.2f back=%.2f y=%.2f speed=%.1f knock=%.1f spin=%.1f flipped=%s ok=%s" % [moved, back, y, c.speed, c.knock.length(), c.knock_spin, c.flipped, ok])
+	c.mode = keep_mode
+	c.global_transform = keep
+	c.reset_physics_interpolation()
+	c.speed = keep_speed
+	c.knock = keep_knock
+	c.knock_spin = keep_spin
+	c.flipped = keep_flipped
+	await get_tree().physics_frame
+	if not ok:
+		return "reset: moved %.2f m (back %.2f m), y %.2f, speed %.1f, knock %.1f, spin %.2f, flipped %s" % [moved, back, y, c.speed, c.knock.length(), c.knock_spin, c.flipped]
+	return ""
 
 func _crash_test() -> String:
 	var c := cars[3]
@@ -374,12 +427,19 @@ func _crash_test() -> String:
 	t.shove(Vector3(-t.global_position.x, 0, -t.global_position.z).normalized() * 7.0, t.global_transform * Vector3(0.5, 0, -1.8))
 	await _wait(2)
 	var off_max := 0.0
+	# 12-31 deep audit (smoke time): the 7 s loop ends as soon as the car is back in its lane (off <= 0.5 m,
+	# the same limit checked below), which is usually by about 4 s
+	var off := 99.0
+	var off_ticks := 0
 	for i in 420:
 		await get_tree().physics_frame
+		off = absf(_grow_of(t.global_position) - t.lane_grow)
+		off_ticks = i + 1
 		if i <= 2 * Engine.physics_ticks_per_second:   # H2: the most it got off its lane in the first 2 s
-			off_max = maxf(off_max, absf(_grow_of(t.global_position) - t.lane_grow))
-	var off := absf(_grow_of(t.global_position) - t.lane_grow)
-	print("CRASH: traffic car knocked %.1f m off its lane, %.2f m off after 7 s" % [off_max, off])
+			off_max = maxf(off_max, off)
+		elif i > 4 * Engine.physics_ticks_per_second and off <= 0.5:
+			break
+	print("CRASH: traffic car knocked %.1f m off its lane, %.2f m off after %.1f s" % [off_max, off, off_ticks / float(Engine.physics_ticks_per_second)])
 	if off_max < 1.0:
 		return "crash test: traffic car was not knocked"
 	if off > 0.5:
@@ -417,12 +477,18 @@ func _pedestrian_test() -> String:
 		c.global_transform = Transform3D(Basis.looking_at(t, Vector3.UP), np - t * 16.0)
 		c.speed = 12.0
 		var min_gap := 99.0
+		# 12-31 deep audit (smoke time): the car passes the walker in about 1.3 s; once the walker is 3 m
+		# behind the car (or down) the rest of the pass cannot change min_gap or the state
+		var laps := 120
 		for i in 120:
 			c.drive(0.3, 0.0, 1.0 / 60.0)
 			await get_tree().physics_frame
 			var l := c.global_transform.affine_inverse() * n.global_position
 			min_gap = minf(min_gap, maxf(absf(l.x) - c.half_w, absf(l.z) - c.half_l))
-		results.append([n.state, min_gap])
+			if i > 20 and (l.z > 3.0 or n.state == Npc.State.DOWN):
+				laps = i + 1
+				break
+		results.append([n.state, min_gap, laps])
 		if pass_i == 1 and n.state != Npc.State.DOWN:
 			var col := c.get_last_slide_collision()
 			var who: Object = col.get_collider() if col else null
@@ -431,7 +497,7 @@ func _pedestrian_test() -> String:
 		# B2: "phase" is the job's phase, not the test's result. Pass 1 runs a stunned walker over on purpose,
 		# and a run-over must fail the job, so FAILED there is the expected outcome (it was read as a test failure).
 		var want := "GOTO (dodged, job goes on)" if pass_i == 0 else "FAILED (run over: the job must fail)"
-		print("PEDESTRIAN pass %d: walker %s, closest gap to the car box %.2f m, job phase %s, expected %s" % [pass_i, Npc.State.keys()[n.state], min_gap, Phase.keys()[phase], want])
+		print("PEDESTRIAN pass %d: walker %s, closest gap to the car box %.2f m, job phase %s, expected %s (%.1f s driven)" % [pass_i, Npc.State.keys()[n.state], min_gap, Phase.keys()[phase], want, laps / float(Engine.physics_ticks_per_second)])
 	test_car = null
 	c.speed = 0.0
 	for pc in cars + traffic:
@@ -874,7 +940,8 @@ func _gate_b_test() -> String:
 	print("BIKE lean max %.1f deg, hips %.2f m over the ground (seat %.2f), speed %.1f" % [rad_to_deg(maxlean), hips.y - bk.global_position.y, seat.y - bk.global_position.y, bk.speed])
 	if hips.y < seat.y:
 		return "rider sinks into the motorbike (hips %.2f, seat %.2f)" % [hips.y, seat.y]
-	for i in 120:
+	# 12-31 deep audit (smoke time): the bike brakes from 5.9 m/s to a stop in 0.3 s (BRAKE 22); 1 s is enough
+	for i in 60:
 		bk.drive(-1.0, 0.0, 1.0 / 60.0)
 		await get_tree().physics_frame
 	player.leave()
@@ -885,6 +952,31 @@ func _gate_b_test() -> String:
 	if player.car != null or not player.body.visible:
 		return "did not get off the motorbike"
 	return ""
+
+## 12-31 deep audit (smoke time): if a red or amber stop line lies just ahead of a hand-driven car (the
+## lead van of a follow job), turn the traffic light clock to just after that line's green, so the
+## test is not held for the whole red (up to 15.5 s) by a phase that depends on how long the smoke ran
+## before it. The lights themselves are checked in _lights_test. True when a line was found ahead.
+func _green_light_ahead(c: Car) -> bool:
+	var astar: AStar3D = ui.map.astar
+	var ji := TrafficLights.junction_near(c.global_position, 60.0)
+	if ji < 0 or astar == null:
+		return false
+	var ff := -c.global_transform.basis.z
+	var f2 := Vector2(ff.x, ff.z).normalized()
+	var q := Vector2(c.global_position.x, c.global_position.z)
+	for l: Array in TrafficLights._stop_lines(ji, astar):
+		var dir: Vector2 = l[1]
+		if f2.dot(dir) < 0.7:
+			continue
+		var sp: Vector2 = l[0]
+		var d := (sp - q).dot(dir)
+		if d < 0.5 or d > 45.0 or absf((q - sp).cross(dir)) >= 7.0:
+			continue
+		if TrafficLights.state(ji, int(l[2])) != 0:
+			TrafficLights.clock = fposmod(0.8 - TrafficLights.offsets[ji] + int(l[2]) * TrafficLights.HALF, TrafficLights.CYCLE)
+		return true
+	return false
 
 func _gate3_test() -> String:
 	var near0 := streamer.ready_count()
@@ -1156,10 +1248,12 @@ func _gate3_test() -> String:
 			return "mission %s did not start at its marker" % d["id"]
 		if d["id"] == "chase":
 			var s0: Vector3 = missions.suspect_car.global_position
-			for k in 240:
+			# 12-31 deep audit (smoke time: CI's 300 s): 8 s -> 5 s; the suspect covers 60-100 m in 5 s and
+			# the route is 1.3 km, so the check (25 m driven) still holds
+			for k in 150:
 				await get_tree().physics_frame
 			var moved := missions.suspect_car.global_position.distance_to(s0)
-			print("MISSION chase: suspect drove %.0f m in 4 s, route %d points" % [moved, missions._route.size()])
+			print("MISSION chase: suspect drove %.0f m in 5 s, route %d points" % [moved, missions._route.size()])
 			if moved < 10.0:   # v9.5: what held the suspect (one local run in six stopped at 4 m)
 				var sc: Node3D = missions.suspect_car
 				print("CHASE-HELD suspect at ", sc.global_position, " player car at ", c.global_position, " speed ", sc.get("speed"))
@@ -1195,19 +1289,29 @@ func _gate3_test() -> String:
 				return "follow %s: no lead car" % d["id"]
 			var l0 := lc.global_position
 			# one-way streets (2026-12-29): a route may now start at a red light; give it up to 30 s to get going
+			# 12-31 deep audit (smoke time: CI's 300 s): the lead reaches 15 m in about 2.5 s and brakes to a
+			# stop in about 0.5 s (BRAKE 22 m/s2), so the old 8 s + 5 s waits were far longer than needed
+			# The light clock is the absolute game time, so after any change earlier in the smoke the lead
+			# can start at a red: switch the line ahead of it to just-green so the test measures the lead's
+			# driving, not the light (the lights themselves are checked in _lights_test).
+			var green_line := _green_light_ahead(lc)
+			var l_ticks := 0
 			for k in 900:
 				c.global_transform = Transform3D(lc.global_transform.basis, lc.global_position + lc.global_transform.basis.z * 9.0)
 				c.speed = 0.0
 				await get_tree().physics_frame
-				if k >= 240 and lc.global_position.distance_to(l0) >= 15.0:
+				l_ticks = k + 1
+				if k >= 150 and lc.global_position.distance_to(l0) >= 15.0:
 					break
 			var lmoved := lc.global_position.distance_to(l0)
 			c.global_transform = Transform3D(Basis.IDENTITY, lc.global_position + Vector3(0, 0, 90.0))
 			c.speed = 0.0
-			for k in 150:
+			for k in 90:
 				await get_tree().physics_frame
 			var lspeed := absf(lc.speed)
-			print("MISSION follow %s: lead drove %.0f m in 4 s, speed %.1f m/s while Arash was 90 m behind, route %d points" % [d["id"], lmoved, lspeed, missions._route.size()])
+			if l_ticks > 300:
+				print("MISSION follow %s slow start: green_line=%s lead speed %.1f at %s held_light=%s" % [d["id"], green_line, lc.speed, lc.global_position, lc.held_light])
+			print("MISSION follow %s: lead drove %.0f m in %.0f s, speed %.1f m/s while Arash was 90 m behind, route %d points" % [d["id"], lmoved, l_ticks / float(Engine.physics_ticks_per_second), lspeed, missions._route.size()])
 			if lmoved < 15.0 or lspeed > 1.5:
 				return "follow %s: lead moved %.0f m, did not wait (%.1f m/s)" % [d["id"], lmoved, lspeed]
 			var endp: Vector3 = missions._route[missions._route.size() - 1]
@@ -2633,6 +2737,7 @@ func _smoke_clean_driving(c: Car) -> String:
 	return ""
 
 func _smoke() -> void:
+	smoke_t0 = Time.get_ticks_msec()
 	await _wait(5)
 	_start()
 	assert(phase == Phase.GOTO)
@@ -2832,6 +2937,11 @@ func _smoke() -> void:
 		push_error("SMOKE FAIL: " + steer_err)
 		get_tree().quit(1)
 		return
+	var reset_err: String = await _reset_test()
+	if reset_err != "":
+		push_error("SMOKE FAIL: " + reset_err)
+		get_tree().quit(1)
+		return
 	var g3_err: String = await _gate3_test()
 	if g3_err != "":
 		push_error("SMOKE FAIL: " + g3_err)
@@ -2960,6 +3070,9 @@ func _smoke() -> void:
 	var msg_vis: bool = ui.message.visible
 	ui.objective.text = "گشت آزاد: به یکی از نشانه‌های آبی روی نقشه برو."
 	ui.message.text = "راهنما: کنار یک ماشین یا موتور برو و «سوار» را بزن."
+	# 12-31 deep audit (flaky smoke: a run where a job started and timed out left a 5 s say() timer
+	# pending, it expired inside this check and cleared the message the test had just set: rich=2)
+	msg_timer = 0.0
 	ui.fps_lbl.text = "FPS 60\nline 2"
 	var fps_was: bool = ui.fps_lbl.visible
 	ui.fps_lbl.visible = true
@@ -2977,6 +3090,11 @@ func _smoke() -> void:
 	var groups := ht.groups()
 	var masked := (get_viewport().canvas_cull_mask & HudText.HIDDEN_LAYER) == 0
 	print("SMOKE HUDDRAW texts=%d rich=%d drawn=%d culled_labels=%d mask_ok=%s glyph_groups=%d est_text_draws=%d" % [shown, rich_shown, ht.drawn, culled, masked, groups, groups * 2])
+	if rich_shown != 3:   # 12-31 deep audit: say which rich label is out (text length, visible)
+		var rl := []
+		for l: Label in ht.rich:
+			rl.append("[%s len=%d vis=%s/%s]" % [l.name, l.text.length(), l.visible, l.is_visible_in_tree()])
+		print("SMOKE HUDDRAW rich=%s msg_timer=%.2f mission_state=%d" % [" ".join(rl), msg_timer, missions.state])
 	ui.fps_lbl.visible = fps_was
 	ui.objective.text = obj_was
 	ui.objective.visible = obj_vis
@@ -3417,6 +3535,7 @@ func _smoke() -> void:
 		print("SMOKE FAIL: play trace not written")
 		get_tree().quit(1)
 		return
+	print("SMOKE TIME total=%.1f s" % [(Time.get_ticks_msec() - smoke_t0) / 1000.0])
 	print("SMOKE OK: cars=%d traffic=%d npcs=%d speed=%.1f" % [cars.size(), traffic.size(), npcs.size(), sp])
 	get_tree().quit(0)
 
@@ -4342,10 +4461,21 @@ func _borrow_test() -> String:
 	if _borrow.is_empty() or _borrow["car"] != c:
 		return "borrow: the car button did not ask the traffic car (nearest %s)" % [_nearest_car()]
 	var n := 0
+	var drove := false
 	while not _borrow.is_empty() and n < 3000:
 		await get_tree().physics_frame
 		n += 1
 		if player.car == c and player.busy <= 0.0:   # B5: Arash drives off, as a player would
+			if not drove:
+				drove = true
+				# 12-31 deep audit (smoke time: CI's 300 s): while the driver is in the camera's view he strolls
+				# on in 10 m walks (up to 40-60 m: 30-45 s of the test — the slow run that hit the CI timeout).
+				# Drive on round the ring to the far side, as a player would: he is then well over 45 m from
+				# the camera and fades at once by the same rule (unseen or over 45 m).
+				var la := c.lane_angle + PI   # the far side of the ring (about 380 m from where he got out)
+				c.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(la, c.lane_grow), Vector3.UP), Geo.ring_point(la, c.lane_grow))
+				c.reset_physics_interpolation()
+				player.global_position = c.global_position
 			c.drive(0.5, 0.0, 1.0 / 60.0)
 	while player.busy > 0.0 and n < 3200:
 		await get_tree().physics_frame
@@ -4507,11 +4637,12 @@ func _lights_test() -> String:
 	var a_v := a.speed
 	var b_v := b.speed
 	TrafficLights.clock = fposmod(0.5 - TrafficLights.offsets[ji] + phase * TrafficLights.HALF, TrafficLights.CYCLE)
-	for i in 240:
+	# 12-31 deep audit (smoke time): 8 s -> 5 s of green; from the line the first car covers 20+ m in 5 s
+	for i in 150:
 		await get_tree().physics_frame
 	var moved := a.global_position.distance_to(p_red)
 	var green_state := TrafficLights.state(ji, phase)
-	print("SMOKE LIGHTS junctions=%d main=%d side=%d approaches=%d lamps_here=%d rebuild=%.2f ms junction=%d kind=%d red=%d: car stopped %.1f m before the line (v %.2f, %d frames), queue of 2 gap %.1f m (v %.2f); green=%d: moved %.1f m in 4 s" % [
+	print("SMOKE LIGHTS junctions=%d main=%d side=%d approaches=%d lamps_here=%d rebuild=%.2f ms junction=%d kind=%d red=%d: car stopped %.1f m before the line (v %.2f, %d frames), queue of 2 gap %.1f m (v %.2f); green=%d: moved %.1f m in 5 s" % [
 		nj, TrafficLights.n_main, TrafficLights.n_side, TrafficLights.approaches.size(), lamps, lights.rebuild_us / 1000.0, ji, TrafficLights.kinds[ji],
 		red_state, a_gap, a_v, n, q_gap, b_v, green_state, moved])
 	for c in cars2:
