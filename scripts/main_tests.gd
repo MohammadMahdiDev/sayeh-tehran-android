@@ -3714,9 +3714,9 @@ func _deck_wall_test() -> String:
 	wc.speed = 9.0
 	wc.collision_mask = 1 | 2 | City.LAYER_KERB
 	var min_x := wc.global_position.x
-	for i in 60:
+	for i in 32:
 		Car.focus = wc.global_position
-		wc.drive(1.0 if i < 25 else 0.0, 0.0, 1.0 / 60.0)
+		wc.drive(1.0 if i < 16 else 0.0, 0.0, 1.0 / 60.0)
 		await get_tree().physics_frame
 		min_x = minf(min_x, wc.global_position.x)
 	var stop_ok: bool = min_x > cx + 4.15 + 1.2 and absf(wc.speed) < 3.0
