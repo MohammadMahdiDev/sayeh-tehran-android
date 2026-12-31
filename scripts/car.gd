@@ -871,27 +871,36 @@ static func _plate_z(pts: PackedVector3Array, y: float, front: bool, fb: float) 
 ## rear bumper of every car (not bicycles / motorbikes). The atlas texture is shared (CarPlate); the
 ## cell comes from the instance id, so a car keeps its plate for life and traffic varies. Front and
 ## rear are one quad pair in one mesh (one draw call per car), on the body holder like the lamps.
+## The bumper fit (height, front and rear z) is measured from the shared body mesh once per model.
+static var _plate_fit := {}
 func _add_plates() -> void:
 	if is_bike or pedal or visual == null:
 		return
-	var pts := _body_points()
-	var lo := Vector3(-half_w, 0.0, -half_l)
-	var hi := Vector3(half_w, 1.4, half_l)
-	if not pts.is_empty():
-		lo = pts[0]
-		hi = pts[0]
-		for v in pts:
-			lo = lo.min(v)
-			hi = hi.max(v)
+	var fit: Array = _plate_fit.get(model, [])
+	if fit.is_empty():
+		var pts := _body_points()
+		var lo := Vector3(-half_w, 0.0, -half_l)
+		var hi := Vector3(half_w, 1.4, half_l)
+		if not pts.is_empty():
+			lo = pts[0]
+			hi = pts[0]
+			for v in pts:
+				lo = lo.min(v)
+				hi = hi.max(v)
+		var py0 := clampf(lo.y + 0.30, 0.26, 0.56)
+		var fz0 := (_plate_z(pts, py0, true, lo.z) if not pts.is_empty() else lo.z) - 0.014
+		var bz0 := (_plate_z(pts, py0, false, hi.z) if not pts.is_empty() else hi.z) + 0.014
+		fit = [py0, fz0, bz0]
+		_plate_fit[model] = fit
 	var cell: int = CarPlate.cell_for(get_instance_id(), taxi)
 	var r: Rect2 = CarPlate.uv_rect(cell)
 	var u0 := r.position.x
 	var v0 := r.position.y
 	var u1 := r.end.x
 	var v1 := r.end.y
-	var py := clampf(lo.y + 0.30, 0.26, 0.56)
-	var fz := (_plate_z(pts, py, true, lo.z) if not pts.is_empty() else lo.z) - 0.014
-	var bz := (_plate_z(pts, py, false, hi.z) if not pts.is_empty() else hi.z) + 0.014
+	var py: float = fit[0]
+	var fz: float = fit[1]
+	var bz: float = fit[2]
 	var hw2: float = CarPlate.PLATE_W * 0.5
 	var hh2: float = CarPlate.PLATE_H * 0.5
 	var st := SurfaceTool.new()
