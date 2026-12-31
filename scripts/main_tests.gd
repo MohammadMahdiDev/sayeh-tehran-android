@@ -339,6 +339,148 @@ func _reset_test() -> String:
 		return "reset: moved %.2f m (back %.2f m), y %.2f, speed %.1f, knock %.1f, spin %.2f, flipped %s" % [moved, back, y, c.speed, c.knock.length(), c.knock_spin, c.flipped]
 	return ""
 
+## 12-31 (owner: «206 داخلش معلوم نیست» + the faceted blue roof of screenshot 1000103045): the 206's
+## Windows surface is dark translucent glass (alpha blend), the body normals are smoothed (no flat
+## faceted triangles) and a simple interior (seats, headrests, dash) sits behind the glass.
+func _car206_test() -> String:
+	var c := Car.new()
+	add_child(c)
+	c.setup("206", Color(0.3, 0.45, 0.75), false)
+	c.mode = Car.Mode.PARKED
+	var body := c.visual.find_child("Body", true, false) as MeshInstance3D
+	var glass_s := -1
+	var glass_mat: StandardMaterial3D = null
+	var flat := 0
+	var tris := 0
+	if body != null and body.mesh != null:
+		for s in body.mesh.get_surface_count():
+			var m := body.mesh.surface_get_material(s)
+			if m is StandardMaterial3D and (m as StandardMaterial3D).resource_name == "car_glass_206":
+				glass_s = s
+				glass_mat = m as StandardMaterial3D
+			var a := body.mesh.surface_get_arrays(s)
+			var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var ns: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			if ns.size() != vs.size() or idx.is_empty():
+				continue
+			for t in range(0, idx.size(), 3):
+				var fn := (vs[idx[t + 1]] - vs[idx[t]]).cross(vs[idx[t + 2]] - vs[idx[t]])
+				if fn.length() < 0.00000001:
+					continue
+				fn = fn.normalized()
+				tris += 1
+				if fn.dot(ns[idx[t]]) > 0.999 and fn.dot(ns[idx[t + 1]]) > 0.999 and fn.dot(ns[idx[t + 2]]) > 0.999:
+					flat += 1
+	var glass_ok: bool = glass_mat != null and glass_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA \
+		and glass_mat.albedo_color.a > 0.2 and glass_mat.albedo_color.a < 0.8 and glass_s >= 0
+	# the raw GLB was 93% flat-shaded triangles; smoothed normals leave only a few coplanar ones
+	var smooth_ok: bool = tris > 100 and flat * 2 < tris
+	var inter := c.visual.find_child("Interior", true, false) as MeshInstance3D
+	var interior_ok: bool = inter != null and inter.mesh != null and inter.mesh.get_surface_count() >= 1 and inter.is_visible_in_tree()
+	if interior_ok:
+		var iv: PackedVector3Array = inter.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var ibox: AABB = body.get_aabb().grow(0.05) if body != null else AABB()
+		interior_ok = iv.size() >= 24 and body != null
+		for v in iv:
+			if not ibox.has_point(v):
+				interior_ok = false
+				break
+	var ok: bool = glass_ok and smooth_ok and interior_ok
+	print("SMOKE CAR206 glass=%s alpha=%.2f surf=%d flat=%d/%d interior=%s ok=%s" % [str(glass_ok), glass_mat.albedo_color.a if glass_mat != null else -1.0, glass_s, flat, tris, str(interior_ok), str(ok)])
+	remove_child(c)
+	c.queue_free()
+	if not ok:
+		return "car 206: glass=%s smooth=%s (flat %d/%d) interior=%s" % [str(glass_ok), str(smooth_ok), flat, tris, str(interior_ok)]
+	return ""
+
+## 12-31 (owner: «موقع تصادف ماشینی ک بهش میخوری اول کمی عقب میره بعد برمیگرده سرجاش ک خیلی مصنوعی ب نظر میرسه»):
+## a knocked traffic car keeps the place the hit left it in. A stopped ring car shoved off its lane
+## stays off it (the old rejoin branch slid it back to the lane point within 2 s even at speed 0), and
+## once it drives again it recentres only as far as it drives.
+func _crash_stay_test() -> String:
+	var t: Car = null
+	for c in traffic:
+		if c.mode == Car.Mode.TRAFFIC and c.path.size() < 2 and not street_cars.has(c):
+			t = c
+			break
+	if t == null:
+		return "crash stay: no ring traffic car"
+	var keep_tr := t.global_transform
+	var keep_angle := t.lane_angle
+	var keep_grow := t.lane_grow
+	var keep_cruise := t.cruise
+	var keep_speed := t.speed
+	var keep_rejoin := t.rejoin
+	var keep_knock := t.knock
+	var keep_spin := t.knock_spin
+	var keep_rec := t._recover
+	var keep_pend := t._recover_pending
+	var keep_hold: bool = t.has_meta("test_hold")
+	var others: Array[Car] = []
+	for o in traffic:
+		if o != t:
+			others.append(o)
+			t.add_collision_exception_with(o)
+	t.add_collision_exception_with(player)
+	t.set_meta("test_hold", true)
+	t.cruise = 0.0
+	t.speed = 0.0
+	t.knock = Vector3.ZERO
+	t.knock_spin = 0.0
+	t.rejoin = 1.0
+	t._recover = Vector3.ZERO
+	t._recover_pending = false
+	t.global_transform = Transform3D(Basis.looking_at(Geo.ring_tangent(t.lane_angle, t.lane_grow), Vector3.UP), Geo.ring_point(t.lane_angle, t.lane_grow))
+	t.reset_physics_interpolation()
+	await get_tree().physics_frame
+	var radial := Vector3(t.global_position.x, 0.0, t.global_position.z)
+	radial = radial.normalized() if radial.length() > 0.01 else Vector3.RIGHT
+	t.shove(radial * 7.0, t.global_position - radial * 1.5)
+	var knocked := 0.0
+	for i in 120:
+		await get_tree().physics_frame
+		knocked = maxf(knocked, _grow_of(t.global_position) - t.lane_grow)
+		if i > 10 and t.knock == Vector3.ZERO:
+			break
+	var off_a := _grow_of(t.global_position) - t.lane_grow
+	for i in 180:   # standing still for 3 s: the displaced spot must not slide back
+		await get_tree().physics_frame
+	var off_b := _grow_of(t.global_position) - t.lane_grow
+	t.cruise = keep_cruise
+	t.set_meta("test_hold", false)
+	var merged_at := -1.0
+	for i in 600:
+		await get_tree().physics_frame
+		if absf(_grow_of(t.global_position) - t.lane_grow) <= 0.5:
+			merged_at = (i + 1) / float(Engine.physics_ticks_per_second)
+			break
+	var stay_ok: bool = knocked > 0.8 and off_a > 0.5 and absf(off_b - off_a) < 0.15 and off_b > 0.5
+	var merge_ok: bool = merged_at >= 0.0
+	var ok: bool = stay_ok and merge_ok
+	print("SMOKE CRASHSTAY knocked=%.2f off_stand=%.2f off_later=%.2f merged_in=%.1f s ok=%s" % [knocked, off_a, off_b, merged_at, str(ok)])
+	if keep_hold:
+		t.set_meta("test_hold", true)
+	else:
+		t.remove_meta("test_hold")
+	t.global_transform = keep_tr
+	t.lane_angle = keep_angle
+	t.lane_grow = keep_grow
+	t.cruise = keep_cruise
+	t.speed = keep_speed
+	t.rejoin = keep_rejoin
+	t.knock = keep_knock
+	t.knock_spin = keep_spin
+	t._recover = keep_rec
+	t._recover_pending = keep_pend
+	t.reset_physics_interpolation()
+	for o in others:
+		t.remove_collision_exception_with(o)
+	t.remove_collision_exception_with(player)
+	if not ok:
+		return "crash stay: knocked %.2f, off at rest %.2f then %.2f, merge %.1f s" % [knocked, off_a, off_b, merged_at]
+	return ""
+
 func _crash_test() -> String:
 	var c := cars[3]
 	var tgt := cars[0]  # first in the parked row: nothing behind it
@@ -2343,6 +2485,39 @@ func _plates_test() -> String:
 	var taxi_good: bool = tmi != null and tmi.mesh != null and tmi.mesh.get_surface_count() == 1
 	remove_child(tc)
 	tc.queue_free()
+	# 12-31 (owner: «پرشیا دارای 2 پلاک میباشد»): the baked plate meshes of Pars (pelak), Pride (Veh_Plate)
+	# and Fairlady (plate_d-dds) are hidden, so each of those cars shows strictly one procedural plate
+	# per end (the 12-vertex front/rear quad pair) and no baked plate surface alongside it
+	var baked_bad: Array = []
+	for mdl: String in ["pars", "pride", "fairlady"]:
+		var bc := Car.new()
+		add_child(bc)
+		bc.setup(mdl, Color(0.85, 0.85, 0.85), false)
+		bc.global_transform = Transform3D(Basis(), Vector3(5020.0, 0.0, 5000.0))
+		bc.mode = Car.Mode.PARKED
+		var pmi := bc.visual.get_node_or_null("Plates") as MeshInstance3D
+		var pair_ok: bool = pmi != null and pmi.mesh != null and pmi.mesh.get_surface_count() == 1 \
+			and (pmi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() == 12
+		var baked := 0
+		for n in bc.visual.find_children("*", "MeshInstance3D", true, false):
+			var bmi := n as MeshInstance3D
+			if bmi == pmi or bmi.mesh == null or not bmi.is_visible_in_tree():
+				continue
+			for s in bmi.mesh.get_surface_count():
+				var bm := bmi.get_active_material(s)
+				if bm == null:
+					continue
+				var bn := bm.resource_name.to_lower()
+				if bn.contains("pelak") or bn.contains("veh_plate") or bn.contains("plate_d"):
+					baked += 1
+		if baked > 0 or not pair_ok:
+			baked_bad.append("%s(baked=%d,pair=%s)" % [mdl, baked, str(pair_ok)])
+		remove_child(bc)
+		bc.queue_free()
+	var baked_ok: bool = baked_bad.is_empty()
+	print("SMOKE PLATEBAKED pars_pride_fairlady_clean=%s bad=%s ok=%s" % [str(baked_ok), str(baked_bad), str(baked_ok)])
+	if not baked_ok:
+		return "plates: baked plate still visible: %s" % [str(baked_bad)]
 	var ok: bool = ok_cars == 3 and taxi_ok and reg_ok and taxi_good and varied and bad.is_empty() and mat.albedo_texture != null
 	print("SMOKE PLATES cars=%d/3 taxi=%s regular_white=%s varied=%d cells mat=%s bad=%s ok=%s" % [ok_cars, str(taxi_ok), str(reg_ok), cells.size(), str(mat != null and mat.albedo_texture != null), str(bad), str(ok)])
 	if not ok:
@@ -2504,6 +2679,12 @@ func _road_detail_test() -> String:
 	if gr_err != "":
 		return gr_err
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d piers=%d moved=%d skipped=%d on_road=%d top_segs=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built, Streamer.piers_built, Streamer.piers_moved, Streamer.piers_skipped, Streamer.piers_on_road, Streamer.deck_top_segs])
+	# 12-31 (owner: the mid-street ramps and twisted bridge ramps are gone for good): the loaded world
+	# builds NO elevated road decks (gate Streamer.ROAD_DECKS off); the ground roads stay flat
+	var nodecks_ok: bool = not Streamer.ROAD_DECKS and Streamer.decks_built == 0 and Streamer.deck_walls_built == 0 and Streamer.deck_top_segs == 0 and Streamer.deck_segs.is_empty() and Streamer.deck_any.is_empty()
+	print("SMOKE NODECKS road_decks=%s built=%d walls=%d top_segs=%d segs=%d ok=%s" % [str(Streamer.ROAD_DECKS), Streamer.decks_built, Streamer.deck_walls_built, Streamer.deck_top_segs, Streamer.deck_segs.size(), str(nodecks_ok)])
+	if not nodecks_ok:
+		return "road decks: enabled=%s built=%d walls=%d top_segs=%d segs=%d" % [str(Streamer.ROAD_DECKS), Streamer.decks_built, Streamer.deck_walls_built, Streamer.deck_top_segs, Streamer.deck_segs.size()]
 	# roads stage 4g (12-30 ramp report): the parapet and the slab live in one mitred ribbon per deck: no gap
 	# at bends, parapet gone at the foot, underside on the ground on a low ramp and a 1 m slab at 6 m
 	var dp := Streamer._deck_path([0, 8.0, [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 0.0, 10.0]])
@@ -2842,6 +3023,8 @@ func _smoke() -> void:
 		if eco_err == "":
 			eco_err = _plates_test()   # 12-31: front and rear plates on every car
 		if eco_err == "":
+			eco_err = _car206_test()   # 12-31: 206 translucent glass, smooth roof, interior
+		if eco_err == "":
 			eco_err = _squares_test()   # 12-31: roundabout islands / Enghelab dome
 		if eco_err == "":
 			eco_err = _taillight_test()   # 12-31: rear lamp breaks on a rear hit and resets on repair
@@ -2916,6 +3099,8 @@ func _smoke() -> void:
 		get_tree().quit(1)
 		return
 	var crash_err: String = await _crash_test()
+	if crash_err == "":
+		crash_err = await _crash_stay_test()
 	if crash_err == "":
 		crash_err = await _queue_test()
 	if crash_err != "":

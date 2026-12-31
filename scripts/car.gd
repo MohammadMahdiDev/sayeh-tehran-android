@@ -88,6 +88,14 @@ var _carry := Vector3.ZERO
 var _sfac := 1.0   # Review fix 1: route metres per metre driven on the current corner curve (a wide curve is longer than its legs)
 var _carry_new := false
 const CARRY_RATE := 6.0
+## 12-31 (owner: «موقع تصادف ماشینی ک بهش میخوری اول کمی عقب میره بعد برمیگرده سرجاش ک خیلی مصنوعی ب نظر میرسه»):
+## after a shove the car keeps the place the impact left it in; this offset (displaced position - lane point)
+## shrinks only as the car drives on (RECOVER_SIDE metres of recentring per metre driven), so a moving car
+## steers back into its lane while a stopped one stays where it was knocked. No positional lerp to the
+## old lane point (the old rejoin branch slid the car back to where it stood before the crash).
+var _recover := Vector3.ZERO
+var _recover_pending := false
+const RECOVER_SIDE := 0.45
 const YAW_RATE := 5.0   # rad/s: the most a street car turns per second (a U-turn no longer snaps round)
 const CORNER_M := 6.0   # 10cj task 13: corner blend length either side of a path node
 var _prev_d := Vector3.ZERO
@@ -597,6 +605,8 @@ func reset_to_road() -> void:
 	speed = 0.0
 	knock = Vector3.ZERO
 	knock_spin = 0.0
+	_recover = Vector3.ZERO
+	_recover_pending = false
 	visual.position.y = 0.0
 
 func setup(p_model: String, paint: Color, p_taxi := false) -> void:
@@ -1121,6 +1131,7 @@ func shove(dv: Vector3, at: Vector3) -> void:
 	knock_spin = clampf(knock_spin + r.cross(dv).y * 0.12, -SPIN_MAX, SPIN_MAX)
 	speed *= 0.4
 	rejoin = 0.0
+	_recover_pending = true
 	_update_collision()
 
 func _impact_sound(strength: float) -> void:
@@ -2010,6 +2021,19 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	if _carry != Vector3.ZERO:
 		p += _carry
 		_carry = _carry.move_toward(Vector3.ZERO, CARRY_RATE * delta)
+	# 12-31: a car just placed on its route starts clean; after a crash the displaced position is held
+	# as _recover and recentred only as far as the car actually drives (0 at a standstill)
+	if snap:
+		_recover = Vector3.ZERO
+		_recover_pending = false
+	if _recover_pending:
+		_recover_pending = false
+		var g3 := global_position - p
+		g3.y = 0.0
+		_recover = g3 if g3.length() < 15.0 else Vector3.ZERO
+	if _recover != Vector3.ZERO:
+		p += _recover
+		_recover = _recover.move_toward(Vector3.ZERO, clampf(absf(speed) * RECOVER_SIDE, 0.0, CARRY_RATE) * delta)
 	# Review fix 1 (CI run 372: a 2.85 m hop the local runs never showed): any other gap between where the
 	# car is and where its lane says it should be, beyond this frame's travel, is carried the same way
 	if not snap and rejoin >= 1.0 and delta > 0.0:
@@ -2032,9 +2056,9 @@ func _follow_path(delta: float, wheels: bool) -> void:
 	if rejoin < 1.0:
 		rejoin = minf(rejoin + delta * 0.5, 1.0)
 		speed = minf(speed, 3.0 + rejoin * cruise)
-		global_transform = Transform3D(cur.slerp(goal, kk), global_position.lerp(p, k))
-	else:
-		global_transform = Transform3D(cur.slerp(goal, kk), p)
+	# 12-31: the position is the lane point plus the crash recovery offset (p), never a lerp back to the
+	# pre-crash lane point; only the heading eases toward the lane direction
+	global_transform = Transform3D(cur.slerp(goal, kk), p)
 	if wheels:
 		_spin(delta)
 
@@ -2225,10 +2249,20 @@ func _traffic(delta: float, wheels := true) -> void:
 	var p := Geo.ring_point(lane_angle, lane_grow)
 	var t := Geo.ring_tangent(lane_angle, lane_grow)
 	var goal := Transform3D(Basis.looking_at(t, Vector3.UP), p)
+	# 12-31: crash recovery on the ring, same rule as _follow_path: keep the position the hit left the
+	# car in and recentre only as far as it drives (no lerp back to the pre-crash lane point)
+	if _recover_pending:
+		_recover_pending = false
+		var g3 := global_position - p
+		g3.y = 0.0
+		_recover = g3 if g3.length() < 15.0 else Vector3.ZERO
+	if _recover != Vector3.ZERO:
+		goal.origin += _recover
+		_recover = _recover.move_toward(Vector3.ZERO, clampf(absf(speed) * RECOVER_SIDE, 0.0, CARRY_RATE) * delta)
 	if rejoin < 1.0:
 		var k := clampf(delta * (1.0 + rejoin * 4.0), 0.0, 1.0)
 		var cur := global_transform
-		goal = Transform3D(cur.basis.orthonormalized().slerp(goal.basis, k), cur.origin.lerp(goal.origin, k))
+		goal = Transform3D(cur.basis.orthonormalized().slerp(goal.basis, k), goal.origin)
 		speed = minf(speed, 3.0 + rejoin * cruise)
 	global_transform = goal
 	if wheels:

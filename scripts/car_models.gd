@@ -355,7 +355,11 @@ static func _stand_meshes(mesh: Mesh, xf: Transform3D) -> Array:
 	return out
 
 ## Helper meshes some models ship with that must not be drawn.
-const HIDDEN := ["Collision", "ShadowCaster"]
+## 12-31 (owner: «پرشیا دارای 2 پلاک میباشد»): the Pars GLB carries its own baked front plate
+## (Pars_pelak_pars), the Pride both ends (LAC_Veh_Plate) and the Fairlady a Japanese one
+## (plate_d-dds). They sat under the crisp procedural plate of Car._add_plates, so those cars showed
+## two plates. The baked ones are hidden; every car keeps exactly the one procedural plate per end.
+const HIDDEN := ["Collision", "ShadowCaster", "Veh_Plate", "pelak_pars", "plate_d-dds"]
 ## Interior parts never seen (opaque windows, the in-car view is a bonnet camera): not drawn.
 const DROP := ["Dash"]
 
@@ -916,6 +920,103 @@ static func _rel_xform(n: Node3D, root: Node3D) -> Transform3D:
 		cur = cur.get_parent()
 	return t
 
+## 12-31 (owner screenshot 1000103045: the 206 roof showed sharp faceted blue triangles): the p206
+## GLB is a photogrammetry mesh (5071 verts for 1087 shared positions) whose triangles carry flat
+## face normals. Rebuild each body mesh with smooth normals: the angle/area-weighted sum of the faces
+## meeting at each shared position, written into every split copy of that position (UVs untouched).
+static func _smooth_normals(inst: Node3D) -> void:
+	var ms: Array = []
+	_meshes(inst, ms)
+	for mi: MeshInstance3D in ms:
+		var src := mi.mesh as ArrayMesh
+		if src == null or String(mi.name).to_lower().begins_with("wheel"):
+			continue
+		var out := ArrayMesh.new()
+		out.resource_name = src.resource_name
+		for s in src.get_surface_count():
+			var a := src.surface_get_arrays(s)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			if v.is_empty() or idx.is_empty() or idx.size() % 3 != 0:
+				out.add_surface_from_arrays(src.surface_get_primitive_type(s), a)
+				out.surface_set_material(out.get_surface_count() - 1, src.surface_get_material(s))
+				continue
+			var keys: Array = []
+			keys.resize(v.size())
+			var acc := {}
+			for i in v.size():
+				var k := Vector3i(roundi(v[i].x * 1000.0), roundi(v[i].y * 1000.0), roundi(v[i].z * 1000.0))
+				keys[i] = k
+				if not acc.has(k):
+					acc[k] = Vector3.ZERO
+			for t in range(0, idx.size(), 3):
+				var i0 := idx[t]
+				var i1 := idx[t + 1]
+				var i2 := idx[t + 2]
+				var fn := (v[i1] - v[i0]).cross(v[i2] - v[i0])   # area-weighted face normal
+				for ii in [i0, i1, i2]:
+					acc[keys[ii]] = (acc[keys[ii]] as Vector3) + fn
+			var nn := PackedVector3Array()
+			nn.resize(v.size())
+			for i in v.size():
+				var s2: Vector3 = acc[keys[i]]
+				nn[i] = s2.normalized() if s2.length() > 0.000001 else Vector3.UP
+			var b: Array = a.duplicate()
+			b[Mesh.ARRAY_NORMAL] = nn
+			out.add_surface_from_arrays(src.surface_get_primitive_type(s), b)
+			out.surface_set_material(out.get_surface_count() - 1, src.surface_get_material(s))
+			out.surface_set_name(out.get_surface_count() - 1, src.surface_get_name(s))
+		mi.mesh = out
+
+static var _glass206: StandardMaterial3D
+## 12-31 (owner: «206 داخلش معلوم نیست»): dark-tinted translucent glass for the 206's Windows mesh
+## (alpha blend, like the Xantia's glass fix); one shared material, known to CarDamage as glass
+## (name contains "glass" and transparency is on) so a stage-2 hit still cracks it.
+static func glass_206() -> StandardMaterial3D:
+	if _glass206 == null:
+		_glass206 = StandardMaterial3D.new()
+		_glass206.resource_name = "car_glass_206"
+		_glass206.albedo_color = Color(0.08, 0.11, 0.14, 0.46)
+		_glass206.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_glass206.roughness = 0.07
+		_glass206.metallic = 0.25
+		_glass206.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _glass206
+
+## 12-31: the 206 model has no interior mesh (the cabin was a photo baked into its windows). Now
+## that the glass is translucent, add simple seats, headrests and a dashboard inside the body box
+## so the car reads as a real cabin from outside. One small mesh per 206, one shared material.
+static func _add_206_interior(root: Node3D) -> void:
+	if not root.has_meta("box"):
+		return
+	var box: AABB = root.get_meta("box")
+	var top := box.end.y
+	var fz := box.position.z
+	var L := box.size.z
+	var bw: float = float(spec("206")["wid"]) * 0.5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var dark := Color(0.08, 0.085, 0.09)
+	var seat := Color(0.30, 0.28, 0.25)
+	# floor and dashboard
+	MeshKit.box(st, Vector3(-bw * 0.84, top * 0.22, fz + L * 0.24), Vector3(bw * 0.84, top * 0.30, fz + L * 0.82), dark)
+	MeshKit.box(st, Vector3(-bw * 0.82, top * 0.50, fz + L * 0.25), Vector3(bw * 0.82, top * 0.76, fz + L * 0.33), dark)
+	# front seats: cushion, backrest, headrest (driver on -X, right-hand traffic in Iran is LHD)
+	for sx: float in [-1.0, 1.0]:
+		var x0 := sx * bw * 0.40 - bw * 0.26
+		var x1 := sx * bw * 0.40 + bw * 0.26
+		MeshKit.box(st, Vector3(x0, top * 0.44, fz + L * 0.38), Vector3(x1, top * 0.58, fz + L * 0.505), seat)
+		MeshKit.box(st, Vector3(x0, top * 0.58, fz + L * 0.505), Vector3(x1, top * 0.86, fz + L * 0.53), seat)
+		MeshKit.box(st, Vector3(sx * bw * 0.40 - bw * 0.13, top * 0.86, fz + L * 0.51), Vector3(sx * bw * 0.40 + bw * 0.13, top * 0.94, fz + L * 0.53), seat)
+	# rear bench (kept clear of the sloped rear glass: its top is at about y 1.0 at z 1.1)
+	MeshKit.box(st, Vector3(-bw * 0.76, top * 0.44, fz + L * 0.62), Vector3(bw * 0.76, top * 0.58, fz + L * 0.76), seat)
+	MeshKit.box(st, Vector3(-bw * 0.76, top * 0.58, fz + L * 0.76), Vector3(bw * 0.76, top * 0.76, fz + L * 0.79), seat)
+	var mi := MeshKit.mesh_instance(st, MeshKit.material(0.9))
+	mi.name = "Interior"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 50.0
+	root.add_child(mi)
+
 ## Returns a Node3D holding the car model. Front is -Z, wheels on y = 0.
 const XANTIA_TYRE_R := 0.30   # world radius of the Xantia's grown wheels (other sedans: 0.30-0.32)
 
@@ -937,6 +1038,10 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 	if m.has("yaw"):
 		inst.rotation.y = deg_to_rad(float(m["yaw"]))   # Phase 10cj: lay a diagonal source model straight
 	_strip_custom(inst)
+	if model == "206":
+		# 12-31 (owner's screenshot 1000103045: the 206's roof had sharp faceted blue triangles): the
+		# p206 GLB is a photogrammetry mesh with flat face normals and split vertices; smooth them.
+		_smooth_normals(inst)
 	var meshes: Array = []
 	_meshes(inst, meshes)
 	var spin: Array = []
@@ -971,6 +1076,11 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 				# finish), and Car's full-red brake patch over it lights up when braking.
 				if model == "tara" and mat.resource_name.to_lower().contains("tail"):
 					mi.set_surface_override_material(s, _tara_tail())
+				# 12-31 (owner: «206 داخلش معلوم نیست»): the 206's Windows mesh shared the single opaque
+				# photo-atlas material of the whole car (windows were an opaque faceted photo of the cabin).
+				# Draw them as clean dark-tinted translucent glass, like the Xantia's glass fix.
+				if model == "206" and String(mi.name).begins_with("Windows"):
+					mi.set_surface_override_material(s, glass_206())
 		if hide:
 			mi.visible = false
 			continue
@@ -1028,6 +1138,8 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 		_borrow_wheels(root, m, spin)
 	root.set_meta("spin", spin)
 	_merge_body(root, pivot, spin, model, body_col, m.get("two_sided", false))
+	if model == "206":
+		_add_206_interior(root)   # 12-31: seats and dash to see through the new translucent windows
 	# Soft contact shadow on the ground (light addendum): the 405's model brings its own baked one.
 	if m["file"] != "p405":
 		var blob := MeshInstance3D.new()

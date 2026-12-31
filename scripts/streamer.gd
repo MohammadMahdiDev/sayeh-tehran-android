@@ -634,7 +634,7 @@ func _roads(j: Dictionary) -> bool:
 		j["rail_st"] = rst
 		j["rail_n"] = 0
 		j["rail_faces"] = []
-		if j["data"].has("decks"):
+		if ROAD_DECKS and j["data"].has("decks"):
 			j["deck_cells"] = _deck_cells(j["data"]["decks"])
 		for k in ["road_st", "walk_st"]:
 			var t := SurfaceTool.new()
@@ -1064,9 +1064,18 @@ func _commit_asphalt(j: Dictionary) -> void:
 	node.add_child(tw)
 	j.erase("road_st")
 	j.erase("walk_st")
-	_decks(j)   # roads stage 4a
+	if ROAD_DECKS:
+		_decks(j)   # roads stage 4a (12-31: off, see ROAD_DECKS)
 	_tunnel_signs(j)   # roads stage 4d
 
+## 12-31 (owner: «پل ها هنوز روی سطوح سر بالایی و سر پایینی اعواج شددی دارن، جاهایی ک پل صاف میشه مشکل رفع شده»
+## و «این رمپ ها و پل های وسط خیابون خیلی بد جور هستن و محل فرودشون مخصوصا خیلی بدجا قرار گرفته ... اگه قسمت پل ها
+## درست کردنش سخت هستش کلا پل ها حذف شن»): the OSM-derived elevated road decks (bridge=yes layer > 0: twisted
+## ramp surfaces, floating mid-lane ramp landings and slab undersides over the street) are no longer built.
+## build_map already draws every bridge way in the tile's ground roads, so the streets stay flat, continuous
+## and drivable. Pedestrian overpasses (City._ped_overpasses) and the metro viaduct stay; the deck generator
+## below is kept only for its unit smoke tests.
+const ROAD_DECKS := false
 ## Roads stage 4a (2026-12-30): the bridge decks of the tile ("decks" from build_map: OSM bridge=yes with
 ## layer > 0, deck at layer x 6 m, ramps at 8% along the roads they join). Display only for now: no
 ## collision, the traffic stays on the ground road below. One mesh a tile (asphalt top, concrete slab
