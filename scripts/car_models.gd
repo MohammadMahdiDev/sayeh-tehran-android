@@ -792,7 +792,11 @@ const EXTRA := {
 	"schoolbus": {"top_kmh": 85, "fa": "اتوبوس مدرسه", "dir": "sk", "file": "civil_school_bus", "yaw": 71.5, "len": 9.0, "wid": 2.40, "wheel_r": 0.48, "front_pos_z": true, "paint": [], "pitch": 0.62, "speed": 0.7, "accel": 0.45, "no_wheels": true, "no_doors": true, "heavy": true},
 	"taxi_sk": {"top_kmh": 160, "fa": "تاکسی", "dir": "sk", "file": "civil_taxi", "yaw": 41.0, "len": 4.8, "wid": 1.95, "wheel_r": 0.33, "front_pos_z": false, "paint": [], "pitch": 0.95, "speed": 0.95, "accel": 0.9, "no_wheels": true},
 	# fast cars (models_sk), drivable; very rare in traffic
-	"p3008": {"turbo": true, "exhaust_x": [-0.45, 0.45], "steer_low": 1.4, "steer_rate": 1.5, "steer_ramp": 2.5, "top_kmh": 200, "fa": "پژو ۳۰۰۸", "dir": "sk", "file": "car_peugeot3008", "len": 4.45, "wid": 1.84, "wheel_r": 0.35, "front_pos_z": true, "paint": ["CarPaint_Flip1"], "pitch": 1.05, "speed": 1.12, "accel": 1.15, "no_wheels": true},
+	# 12-31 night (owner screenshot 1000103075: «پژو 3008 چرخاش حرکت نداره و ثابته»): the 3008 GLB
+	# carries its wheels as 20 loose parts (5 per wheel, parented under wheel.000..023, all with their
+	# origin on the wheel centre) plus 4 brake calipers. They are grouped by wheel into 4 pivots and
+	# spin/steer like every other car (wheel_parts, see _bind_wheel_parts); no_wheels stays off.
+	"p3008": {"turbo": true, "exhaust_x": [-0.45, 0.45], "steer_low": 1.4, "steer_rate": 1.5, "steer_ramp": 2.5, "top_kmh": 200, "fa": "پژو ۳۰۰۸", "dir": "sk", "file": "car_peugeot3008", "len": 4.45, "wid": 1.84, "wheel_r": 0.35, "front_pos_z": true, "paint": ["CarPaint_Flip1"], "pitch": 1.05, "speed": 1.12, "accel": 1.15, "wheel_parts": true},
 	"fairlady": {"steer_low": 1.5, "steer_rate": 1.6, "steer_ramp": 2.5, "top_kmh": 210, "fa": "فرلیدی ۲۴۰زد", "dir": "sk", "file": "car_fairlady_z", "len": 4.1, "wid": 1.63, "wheel_r": 0.30, "front_pos_z": true, "paint": [], "pitch": 1.1, "speed": 1.15, "accel": 1.2, "no_wheels": true},
 	"dodge": {"steer_low": 1.45, "steer_rate": 1.5, "steer_ramp": 2.5, "top_kmh": 320, "fa": "دوج دیمن", "dir": "sk", "file": "car_dodge_demon", "len": 5.0, "wid": 1.92, "wheel_r": 0.36, "front_pos_z": true, "paint": [], "pitch": 0.9, "speed": 1.7, "accel": 1.9, "no_wheels": true},
 	"vgt": {"turbo": true, "exhaust_x": [-0.5, 0.5], "steer_low": 1.6, "steer_rate": 1.7, "steer_ramp": 2.5, "top_kmh": 330, "fa": "پژو ویژن جی‌تی", "dir": "sk", "file": "car_peugeot_vgt", "len": 4.8, "wid": 2.00, "wheel_r": 0.36, "front_pos_z": true, "paint": [], "pitch": 1.2, "speed": 1.8, "accel": 2.0, "no_wheels": true},
@@ -1106,7 +1110,9 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 	var lift: float = m.get("clearance", 0.0)
 	pivot.position = Vector3(off.x, -aabb.position.y * k + lift, off.z)
 	var height := aabb.size.y * k + lift
-	if not m.get("no_wheels", false):
+	if m.get("wheel_parts", false):
+		_bind_wheel_parts(inst, spin)   # 12-31: Peugeot 3008's 20 loose wheel parts → four wheel pivots
+	elif not m.get("no_wheels", false):
 		_find_wheels(inst, spin)   # Phase 10cj: no_wheels models keep wheels (or wheel parts) in the body
 	if model == "xantia":
 		# 12-31 (owner: «سایز تایر زانتیا خیلی کوچیکه»): the model's tyres are 0.44 m across on a 4.23 m
@@ -1586,6 +1592,76 @@ static func grips(visual: Node3D) -> Array:
 	if g.is_empty():
 		return []
 	return [h.global_transform * (g[0] as Vector3), h.global_transform * (g[1] as Vector3)]
+
+## 12-31 (owner screenshot 1000103075: Peugeot 3008 wheels never move): the 3008's GLB stores each
+## wheel as five separate material meshes (tyre, rim, chrome, hub, small cap) whose parent nodes
+## (wheel.003, ...) all have their origin on the wheel centre, plus a brake caliper per corner.
+## Each part alone would spin about its own slightly different AABB centre, so the five parts of one
+## wheel are re-parented under a shared pivot at that centre: four spin entries (front two steer) and
+## the caliper stays in the body (it is not a round wheel part and should not turn with the tyre).
+static func _bind_wheel_parts(inst: Node3D, out: Array) -> void:
+	var groups: Array = []
+	var seen := {}
+	var ms0: Array = []
+	_meshes(inst, ms0)
+	for mi: MeshInstance3D in ms0:
+		if not _is_wheel(mi):
+			continue
+		var g := mi.get_parent() as Node3D
+		if g == null or g == inst or not _is_wheel(g) or seen.has(g):
+			continue
+		seen[g] = true
+		groups.append(g)
+	# round parts only (the wheel box is roughly round; the caliper is 2:1 elongated)
+	var clusters: Array = []   # [centre in inst space (Vector3), parts (Array of [group, radius])]
+	for g: Node3D in groups:
+		var gm: Array = []
+		_meshes(g, gm)
+		var wb := AABB()
+		var first := true
+		for mi: MeshInstance3D in gm:
+			var bx: AABB = mi.get_aabb() if mi == g else _rel_xform(mi, g) * mi.get_aabb()
+			wb = bx if first else wb.merge(bx)
+			first = false
+		if first:
+			continue
+		var dims := [wb.size.x, wb.size.y, wb.size.z]
+		dims.sort()
+		if dims[2] > 1.6 * dims[1]:
+			continue   # brake caliper / bracket: stays with the body
+		var origin: Vector3 = _rel_xform(g, inst).origin
+		var found := -1
+		for ci in clusters.size():
+			if (clusters[ci][0] as Vector3).distance_to(origin) < 4.0:
+				found = ci
+				break
+		if found < 0:
+			clusters.append([origin, []])
+			found = clusters.size() - 1
+		(clusters[found][1] as Array).append(g)
+	for cl in clusters:
+		var parts: Array = cl[1]
+		if parts.is_empty():
+			continue
+		var g0: Node3D = parts[0]
+		var parent := g0.get_parent() as Node3D
+		if parent == null:
+			continue
+		var sum := Vector3.ZERO
+		for g: Node3D in parts:
+			sum += g.transform.origin
+		var pivot := Node3D.new()
+		pivot.name = "WheelPivot"
+		parent.add_child(pivot)
+		pivot.transform = Transform3D(Basis.IDENTITY, sum / float(parts.size()))
+		for g: Node3D in parts:
+			var keep := g.transform
+			g.get_parent().remove_child(g)
+			pivot.add_child(g)
+			g.transform = pivot.transform.affine_inverse() * keep
+		var to_inst := _rel_xform(parent, inst)
+		var axis_local := (to_inst.basis.inverse() * Vector3.RIGHT).normalized()
+		out.append({"node": pivot, "base": pivot.transform, "centre": Vector3.ZERO, "axis": axis_local, "front": false, "up": Vector3.UP})
 
 static func _is_wheel(n: Node) -> bool:
 	var low := String(n.name).to_lower()

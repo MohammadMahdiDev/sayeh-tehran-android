@@ -11,6 +11,10 @@ const AVENUE_W := 30.0
 ## v9.3 gate 3: the avenues end where the real streets (assets/map, tools/build_map.py) take over.
 ## Roads stage 3 (2026-12-29): a 140 m mouth; the real OSM roads (tools/build_map.py) take over beyond it.
 const AVENUE_LEN := 140.0
+## 12-31 night (owner screenshot 1000103076: cars cut across the flower bed at the avenue's real-street
+## junction): the avenue median (concrete strip, flowers, kerb zone) stops here, 12 m before the mouth
+## end, so every crossing street at the junction (the OSM links of the avenue end) crosses plain asphalt.
+const MEDIAN_END := 128.0
 ## Avenues leave the ring at these angles (degrees, 0 = east, 90 = north): the real entrances
 ## (Azadi Street, Jenah, Lashgari, Saeedi). Must match AVENUES in tools/build_map.py.
 const AVENUES := [2.0, 95.0, 181.0, 289.0]

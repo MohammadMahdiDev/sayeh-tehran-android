@@ -183,8 +183,8 @@ static func warm() -> void:
 		mesh(k)
 	warmed = true
 
-const CELL := 80.0       # Streamer.FURN_CELL
-const RANGE := 160.0     # one range for the cell's whole kit mesh
+const CELL := 320.0      # Streamer.FURN_CELL (12-31 night: 80 -> 320 m, fewer per-cell draws)
+const RANGE := 280.0     # one range for the cell's whole kit mesh (> 226 m corner distance)
 
 ## Parse thread: the tile's props, minus those in a clear zone (Streamer.clear_zones, set on the loading
 ## screen), baked per 80 m cell: {Vector2i: {"v", "n", "c", "i": arrays, "count": props, "shapes": [...]}}.

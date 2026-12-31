@@ -51,6 +51,19 @@ static func is_small(g: GeometryInstance3D, keyed: bool) -> bool:
 	# a keyed structure up to 12 m tall (lamp, sign gantry leg) or anything up to 3 m, or a thin post
 	return (keyed and sz.y <= 12.0) or side <= SMALL_SIDE or (foot <= 1.0 and sz.y <= 12.0 and maxf(sz.x, sz.z) <= 1.0)
 
+## 12-31 night: a big flat slab (a landmark shell, a bridge deck left over, a warehouse roof) at the low
+## golden-hour sun throws a straight black band across a whole avenue; no single static slab bigger than
+## this casts in the sun's shadow pass. Cars, people and the per-cell tree MultiMeshes are not affected.
+static func is_big_slab(g: GeometryInstance3D) -> bool:
+	if g is MultiMeshInstance3D:
+		return false
+	var sz := _local_size(g)
+	if sz == Vector3.ZERO:
+		return false
+	var big := maxf(sz.x, sz.z)
+	var small := minf(sz.x, sz.z)
+	return (big > 24.0 and small > 10.0) or (big > 40.0 and sz.y < 1.5)
+
 ## Turns the shadow off on the small structures under root; returns how many meshes it changed.
 ## Skips the KEEP_ROOTS subtrees and every car, bike, person and physics body that moves.
 static func apply(root: Node) -> int:
@@ -71,7 +84,10 @@ static func _walk(n: Node, keyed: bool) -> int:
 	if n is GeometryInstance3D:
 		var g := n as GeometryInstance3D
 		# the ring trees are handled by distance (register_trees), streamed tiles are already shadow-free
-		if casts(g) and not nm.begins_with("near_") and not nm.begins_with("trunk_") and is_small(g, keyed):
+		if casts(g) and is_big_slab(g):
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			out += 1
+		elif casts(g) and not nm.begins_with("near_") and not nm.begins_with("trunk_") and is_small(g, keyed):
 			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			out += 1
 	for c in n.get_children():
@@ -104,7 +120,7 @@ static func would_trim(g: GeometryInstance3D) -> bool:
 					keyed = true
 					break
 		n = n.get_parent()
-	return is_small(g, keyed)
+	return is_small(g, keyed) or is_big_slab(g)
 
 static func flush() -> int:
 	var out := 0
@@ -195,6 +211,8 @@ static func draw_estimate(root: Node, cam: Vector3, shadow_m: float) -> Array:
 		var g := gi as GeometryInstance3D
 		if not g.is_visible_in_tree():
 			continue
+		if (g.layers & 1) == 0:
+			continue   # map-only twin (Streamer.MAP_LAYER): never drawn by the game camera
 		var box := g.global_transform * g.get_aabb()
 		var d := box.get_center().distance_to(cam)
 		if g.visibility_range_end > 0.0 and d > g.visibility_range_end:

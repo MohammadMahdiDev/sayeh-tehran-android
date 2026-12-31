@@ -761,7 +761,7 @@ func _environment() -> void:
 	# Cool sky fill from the opposite side so shaded facades keep their detail.
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-35, 90, 0)
-	fill.light_energy = 0.40
+	fill.light_energy = 0.50   # 12-31 night: a little more sky bounce so shadows do not read pitch black
 	fill.light_color = Color(0.58, 0.64, 1.0)   # 10ao: cool violet-blue shade against the orange sun
 	fill.shadow_enabled = false
 	fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
@@ -1128,6 +1128,8 @@ func _give_main_route(c: Car, from_id: int) -> bool:
 		var route := PackedVector3Array()
 		var side := PackedFloat32Array()
 		var l2 := PackedFloat32Array()
+		if _ids_uturn(ids):
+			continue
 		for k in ids.size():
 			route.append(g.get_point_position(ids[k]))
 			if k > 0:
@@ -1230,6 +1232,43 @@ func _street_point_near(p: Vector3, lo: float, hi: float, busy := false, ahead :
 			spare = id
 	return spare
 
+## 12-31 night (owner screenshot 1000103076: «تو این خیابون از وسط باغچه دور میزنن ماشینا»): a route
+## whose two consecutive legs double back (over 120 degrees) is a U-turn; a car following it pivots on the
+## spot of a median node and sweeps through the flower bed. True when the node path has such a reversal.
+func _ids_uturn(ids: PackedInt64Array) -> bool:
+	for i in range(1, ids.size() - 1):
+		var a := ui.map.astar.get_point_position(ids[i - 1])
+		var b := ui.map.astar.get_point_position(ids[i])
+		var d := ui.map.astar.get_point_position(ids[i + 1])
+		var d0 := Vector3(b.x - a.x, 0, b.z - a.z)
+		var d1 := Vector3(d.x - b.x, 0, d.z - b.z)
+		if d0.length() > 0.5 and d1.length() > 0.5 and d0.normalized().dot(d1.normalized()) < -0.5:
+			return true
+	return false
+
+## True when p lies on the planted median of one of Azadi's four avenues (12..MEDIAN_END m along it).
+static func _on_median_avenue(p: Vector3) -> bool:
+	for deg in Geo.AVENUES:
+		var a := deg_to_rad(deg)
+		var dir := Vector3(cos(a), 0, -sin(a))
+		var side := Vector3(-dir.z, 0, dir.x)
+		var start := Geo.ring_point(a, Geo.ROAD_W - 2.0)
+		var rel := p - start
+		var along := rel.x * dir.x + rel.z * dir.z
+		var lat := absf(rel.x * side.x + rel.z * side.z)
+		if along > 10.0 and along < Geo.MEDIAN_END and lat < 2.0:
+			return true
+	return false
+
+## A route point list with a reversal anywhere (same test as _ids_uturn, for the smoke test).
+static func route_uturn(route: PackedVector3Array) -> bool:
+	for i in range(1, route.size() - 1):
+		var d0 := Vector3(route[i].x - route[i - 1].x, 0, route[i].z - route[i - 1].z)
+		var d1 := Vector3(route[i + 1].x - route[i].x, 0, route[i + 1].z - route[i].z)
+		if d0.length() > 0.5 and d1.length() > 0.5 and d0.normalized().dot(d1.normalized()) < -0.5:
+			return true
+	return false
+
 func _give_route(c: Car, from_id: int, back := Vector3.ZERO) -> bool:
 	var ids := PackedInt64Array()
 	# Review fix 1 (audit yaw steps): a car at the end of its route (back = its last heading) takes a new
@@ -1249,18 +1288,25 @@ func _give_route(c: Car, from_id: int, back := Vector3.ZERO) -> bool:
 		var got := ui.map.astar.get_id_path(from_id, to)
 		if got.size() < 2:
 			continue
+		if _ids_uturn(got):
+			continue   # never send a street car round a U-turn through a median
+		if back != Vector3.ZERO:
+			var a := ui.map.astar.get_point_position(got[0])
+			var b := ui.map.astar.get_point_position(got[1])
+			var d := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+			if d.dot(back) < -0.5:
+				continue   # including the wide fallback: a reverse first leg is a U-turn on the spot
 		ids = got
-		if back == Vector3.ZERO or wide:
-			break
-		var a := ui.map.astar.get_point_position(ids[0])
-		var b := ui.map.astar.get_point_position(ids[1])
-		var d := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
-		if d.dot(back) > -0.5:
-			break
+		break
 	if ids.size() < 2:
 		var nb := ui.map.astar.get_point_connections(from_id)
 		if nb.is_empty():
 			return false
+		if back != Vector3.ZERO:
+			var a0 := ui.map.astar.get_point_position(from_id)
+			var b0 := ui.map.astar.get_point_position(nb[0])
+			if Vector3(b0.x - a0.x, 0, b0.z - a0.z).normalized().dot(back) < -0.5 and _on_median_avenue(a0):
+				return false   # never U-turn on a planted median; elsewhere a dead end may turn the car round
 		ids = PackedInt64Array([from_id, nb[0]])
 	var route := PackedVector3Array()
 	var side := PackedFloat32Array()
@@ -2707,9 +2753,9 @@ func surface_at(p: Vector3) -> int:
 			continue
 		var lat := absf(rel.x * -dir.z + rel.z * dir.x)
 		if lat < Geo.AVENUE_W * 0.5:
-			if along > 14.0 and lat < 0.8:
+			if along > 14.0 and along < Geo.MEDIAN_END - 2.0 and lat < 0.8:
 				return 3
-			return 1 if along > 12.0 and lat < 1.2 else 0
+			return 1 if along > 12.0 and along < Geo.MEDIAN_END and lat < 1.2 else 0
 		if lat < Geo.AVENUE_W * 0.5 + 6.0:
 			return 1
 	var g := _grow_of(p)
@@ -3056,10 +3102,10 @@ func _zone(p: Vector3) -> String:
 		var along := (p - start).dot(dir)
 		var lat := absf((p - start).dot(side))
 		if along > -8.0 and along < Geo.AVENUE_LEN and lat < Geo.AVENUE_W * 0.5:
-			return "median" if along > 12.0 and lat < 1.2 else "road"  # includes the avenue mouth
+			return "median" if along > 12.0 and along < Geo.MEDIAN_END and lat < 1.2 else "road"  # includes the avenue mouth
 		if along > 2.0 and along < Geo.AVENUE_LEN:
 			if lat < Geo.AVENUE_W * 0.5:
-				return "median" if along > 12.0 and lat < 1.2 else "road"
+				return "median" if along > 12.0 and along < Geo.MEDIAN_END and lat < 1.2 else "road"
 			if lat < Geo.AVENUE_W * 0.5 + 6.0:
 				return "walk"
 	var g := _grow_of(p)

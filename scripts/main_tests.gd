@@ -3668,6 +3668,11 @@ func _smoke() -> void:
 		print("SMOKE FAIL: " + gs_err)
 		get_tree().quit(1)
 		return
+	var m1231_err := _med1231_test()   # 12-31 night: 3008 wheels + median U-turns + sun/shadow slabs
+	if m1231_err != "":
+		print("SMOKE FAIL: " + m1231_err)
+		get_tree().quit(1)
+		return
 	var lamp_err := _roof_light_test()
 	if lamp_err != "":
 		print("SMOKE FAIL: " + lamp_err)
@@ -4761,6 +4766,14 @@ func _lights_test() -> String:
 			cars2.append(c)
 	if cars2.size() < 2:
 		return "lights: no two street cars"
+	# 12-31 night: keep the other street cars off the test approach (a normal car coming to the same red
+	# light could stop right ahead of the test car and hold it on green; 2 of 4 local runs failed so).
+	for c: Car in street_cars:
+		if c != cars2[0] and c != cars2[1]:
+			c.path = PackedVector3Array()
+			c.speed = 0.0
+			c.global_position = Vector3(0, -55, 0)
+			c.set_meta("test_hold", true)
 	var keep_pos := player.global_position
 	var jc := Vector3(TrafficLights.centers[ji].x, 0, TrafficLights.centers[ji].y)
 	var pole := Vector3(float(row[4]), 0, float(row[5]))
@@ -4838,6 +4851,9 @@ func _lights_test() -> String:
 	for c in cars2:
 		c.remove_meta("test_hold")
 		c.path = PackedVector3Array()   # back to the street traffic's own routes
+	for c: Car in street_cars:
+		if c.has_meta("test_hold"):
+			c.remove_meta("test_hold")
 	player.global_position = keep_pos
 	if TrafficLights.n_main < 30 or TrafficLights.n_side < 10 or lamps < 3:
 		return "lights: %d main, %d side junctions, %d lamps" % [TrafficLights.n_main, TrafficLights.n_side, lamps]
@@ -5480,6 +5496,79 @@ func _ghost_shadow_test() -> String:
 		return "azadi lamps: StreetLamp is %d triangles" % lamp_each
 	if lamp_inst > 0 and lamp_tris > lamp_inst * 500 + 4000:
 		return "azadi lamps: %d triangles for %d lamp instances near the square" % [lamp_tris, lamp_inst]
+	return ""
+
+## 12-31 night: the four issues of the owner's fresh Honor X9b screenshots.
+## 1) Peugeot 3008's loose wheel parts are bound into four pivots that roll and whose front pair steers.
+## 2) The avenue median ends at Geo.MEDIAN_END (128 m), before the real-street junction at 136 m, and no
+##    traffic route may contain a U-turn leg.
+## 3) At 18:00 the sun stays at least 10 degrees up (shorter shadows) and no big static slab casts.
+func _med1231_test() -> String:
+	var c := Car.new()
+	add_child(c)
+	c.setup("p3008", CarModels.PAINTS[1])
+	c.global_position = player.global_position + Vector3(0, 0, -140.0)
+	var spin: Array = c.visual.get_meta("spin") if c.visual.has_meta("spin") else []
+	var fronts := 0
+	var before: Array = []
+	for w: Dictionary in spin:
+		before.append((w["node"] as Node3D).transform)
+		if w.get("front", false):
+			fronts += 1
+	CarModels.roll_wheels(c.visual, 1.1, 0.0)
+	var rolled := 0
+	for i in spin.size():
+		if (spin[i]["node"] as Node3D).transform != before[i]:
+			rolled += 1
+	for i in spin.size():
+		(spin[i]["node"] as Node3D).transform = spin[i]["base"]
+	CarModels.roll_wheels(c.visual, 0.0, 0.3)
+	var steer_f := 0
+	var steer_r := 0
+	for i in spin.size():
+		var moved: bool = (spin[i]["node"] as Node3D).transform != spin[i]["base"]
+		if spin[i].get("front", false):
+			steer_f += 1 if moved else 0
+		else:
+			steer_r += 1 if moved else 0
+	c.queue_free()
+	var a95 := deg_to_rad(95.0)
+	var d95 := Vector3(cos(a95), 0, -sin(a95))
+	var s95 := Geo.ring_point(a95, Geo.ROAD_W - 2.0)
+	var surf_cross := surface_at(s95 + d95 * 136.0)   # the crossing street at the avenue junction
+	var surf_mid := surface_at(s95 + d95 * 100.0)     # the planted median, still there
+	var surf_end := surface_at(s95 + d95 * 130.0)     # cleared before the junction
+	var ut1 := route_uturn(PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(4, 0, 0)]))
+	var ut2 := route_uturn(PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(20, 0, 0)]))
+	var ut3 := route_uturn(PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 10)]))
+	var keep_h := day_night.hour
+	var was_paused := day_night.paused
+	day_night.paused = true
+	day_night.set_hour(18.0)
+	var elev := absf(_sun_ref.rotation_degrees.x)
+	var big_cast := 0
+	for gi in find_children("*", "GeometryInstance3D", true, false):
+		var g := gi as GeometryInstance3D
+		if not ShadowPolicy.casts(g) or not ShadowPolicy.is_big_slab(g):
+			continue
+		var keep := false
+		var n: Node = g
+		while n != null:
+			if ShadowPolicy.KEEP_ROOTS.has(String(n.name)):
+				keep = true
+				break
+			n = n.get_parent()
+		if not keep:
+			big_cast += 1
+	day_night.set_hour(keep_h)
+	day_night.paused = was_paused
+	var ok: bool = spin.size() == 4 and fronts == 2 and rolled == 4 and steer_f == 2 and steer_r == 0 \
+		and surf_cross == 0 and surf_mid == 3 and surf_end == 0 and ut1 and not ut2 and not ut3 \
+		and elev >= 9.99 and big_cast == 0
+	print("SMOKE MED1231 p3008_spin=%d fronts=%d rolled=%d steer_f=%d steer_r=%d cross=%d mid=%d end=%d uturn=%s/%s/%s sun_x=%.1f big_casters=%d ok=%s" % [
+		spin.size(), fronts, rolled, steer_f, steer_r, surf_cross, surf_mid, surf_end, str(ut1), str(ut2), str(ut3), elev, big_cast, str(ok)])
+	if not ok:
+		return "12-31 night: p3008 wheels / median / shadow slab check failed"
 	return ""
 
 ## H1: the sun's shadow reaches 60 m on high in one orthogonal split, small structures cast no shadow,

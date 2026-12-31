@@ -96,7 +96,9 @@ func _apply() -> void:
 	var sun_col := (_day["sun_col"] as Color).lerp(SUNSET_COL, g * 0.55)
 	_sun.light_color = sun_col.lerp(Color(0.55, 0.66, 1.0), n)
 	if hour >= 12.0 and hour < 20.0:
-		_sun.rotation_degrees.x = -clampf(lerpf(14.0, 4.0, (hour - 16.0) / 3.0), 4.0, 14.0)
+		# 12-31 night: the floor was 4 degrees (shadows 14x a building's height, a flat black band across
+		# the whole road); 10 degrees keeps the golden hour and shortens the giant slabs.
+		_sun.rotation_degrees.x = -clampf(lerpf(14.0, 4.0, (hour - 16.0) / 3.0), 10.0, 14.0)
 	else:
 		_sun.rotation_degrees.x = -14.0
 	_sun.shadow_enabled = shadows_allowed and n < 0.6 and rain < 0.5 and not BootTrace.render_is_off("shadow")

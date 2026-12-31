@@ -52,8 +52,9 @@ static func build(root: Node3D) -> void:
 		var hw := Geo.AVENUE_W * 0.5
 		var y1 := Vector3(0, 0.025, 0)
 		MeshKit.quad(road, start - side * hw + y1, end - side * hw + y1, end + side * hw + y1, start + side * hw + y1, Vector3.UP, Color(0.85, 0.85, 0.85))
-		# median strip with a row of small trees later
-		MeshKit.quad(walk, start - side * 1.2 + y1 * 4 + dir * 12, end - side * 1.2 + y1 * 4, end + side * 1.2 + y1 * 4, start + side * 1.2 + y1 * 4 + dir * 12, Vector3.UP, Color(1.0, 0.97, 0.92))
+		# median strip with a row of small trees later (stops at MEDIAN_END: the junction at the avenue end stays clear)
+		var mend := start + dir * Geo.MEDIAN_END
+		MeshKit.quad(walk, start - side * 1.2 + y1 * 4 + dir * 12, mend - side * 1.2 + y1 * 4, mend + side * 1.2 + y1 * 4, start + side * 1.2 + y1 * 4 + dir * 12, Vector3.UP, Color(1.0, 0.97, 0.92))
 		for s in [-1.0, 1.0]:
 			var w0 = start + side * s * hw + dir * 6.0
 			var w1 = end + side * s * hw
@@ -311,7 +312,7 @@ static func _kerbs(root: Node3D) -> void:
 		var hw := Geo.AVENUE_W * 0.5
 		for sg in [-1.0, 1.0]:
 			_wall(body, start + dir * 2.0 + side * sg * (hw + 0.2), end + side * sg * (hw + 0.2), 0.4)
-		_wall(body, start + dir * 12.0, end, 2.4)  # median with flowers and chenars
+		_wall(body, start + dir * 12.0, start + dir * Geo.MEDIAN_END, 2.4)  # median with flowers and chenars
 
 ## One box between a and b on the ground, `thick` metres wide and 0.5 m high.
 static func _wall(body: StaticBody3D, a: Vector3, b: Vector3, thick: float) -> void:
@@ -350,7 +351,7 @@ static func _flowers(root: Node3D) -> void:
 		var dir := Vector3(cos(a), 0, -sin(a))
 		var side := Vector3(-dir.z, 0, dir.x)
 		var start := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * 14.0
-		var end := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * (Geo.AVENUE_LEN - 2.0)
+		var end := Geo.ring_point(a, Geo.ROAD_W - 2.0) + dir * (Geo.MEDIAN_END - 2.0)
 		var ym := Vector3(0, 0.13, 0)
 		var len := start.distance_to(end) / TILE
 		# flowers only (lower half of the strip) on the narrow median

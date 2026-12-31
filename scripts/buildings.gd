@@ -3,27 +3,29 @@ class_name Buildings
 ## A tile building is a box (centre, width along the road, depth, height, yaw). It takes the catalog
 ## model whose height and depth fit it, repeated side by side along its width (a 24 m box takes two
 ## 12 m apartments), each copy scaled to its share. A box no model fits stays a facade box.
-## Per 160 m cell each model draws as one MultiMesh per LOD: lod0 to its NEAR distance, lod1 to FAR,
-## and from FAR out the modelled buildings are facade boxes again, so far cells cost one draw call.
+## Per 160 m cell each model draws as one LOD0 MultiMesh to LOD0 metres (70), and from there the
+## buildings are facade boxes again (Streamer.BlockCellFar; the far model LOD was removed 12-31 night
+## to cut the phone's building triangles and draws).
 ##
 ## Adding a model: put <name>_lod0.glb and <name>_lod1.glb in res://assets/buildings/ and add a line
 ## to CATALOG (no DirAccess on res://: it stopped the game on the owner's phone). GLB spec: metres,
 ## Y up, street front facing -Z, origin at the middle of the ground floor, one material.
 
 const DIR := "res://assets/buildings/"
-## Distances are to a cell's middle (Godot measures a MultiMesh as a whole), so lod0 reaches at
-## least 130 m: a 160 m cell's corner is 113 m from its middle and the player's own cell is always lod0.
+## Distances are to the cell's middle (Godot measures a MultiMesh as a whole). LOD0 is 70 m (was
+## 130/180): the model is only drawn close to the camera, boxes beyond — far fewer triangles at Azadi.
 ## name -> [width (x), height, depth (z), lod0 distance, how far the depth may stretch, family]
 ## Copies of one family alternate (stone and brick apartments side by side).
+const LOD0 := 70.0
 const CATALOG := {
-	"apt_stone": [12.0, 17.4, 16.2, 130.0, 1.4, "apt"],
-	"apt_brick": [12.0, 17.4, 16.2, 130.0, 1.4, "apt"],
-	"corner_building": [13.0, 12.4, 11.1, 130.0, 1.6, ""],
-	"shops_row": [20.0, 4.6, 7.1, 130.0, 3.0, ""],
-	"office_glass": [24.0, 34.1, 20.2, 180.0, 1.3, ""],
-	"ekbatan_tower": [40.0, 48.3, 14.9, 180.0, 1.5, ""],
+	"apt_stone": [12.0, 17.4, 16.2, LOD0, 1.4, "apt"],
+	"apt_brick": [12.0, 17.4, 16.2, LOD0, 1.4, "apt"],
+	"corner_building": [13.0, 12.4, 11.1, LOD0, 1.6, ""],
+	"shops_row": [20.0, 4.6, 7.1, LOD0, 3.0, ""],
+	"office_glass": [24.0, 34.1, 20.2, LOD0, 1.3, ""],
+	"ekbatan_tower": [40.0, 48.3, 14.9, LOD0, 1.5, ""],
 }
-const FAR := 300.0               # lod1 to here; facade boxes beyond
+const FAR := 300.0               # kept for older callers (no far model LOD is built any more)
 
 static var _cache := {}          # name -> {"near": Mesh, "far": Mesh}
 static var _failed := {}

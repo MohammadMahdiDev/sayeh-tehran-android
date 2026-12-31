@@ -47,7 +47,7 @@ const ROAD_SLICE_US := 700   # v9.5 A: a roads step stops after the point that p
 const ROAD_PIECE_M := 8.0   # H2 follow-up: was 16 (stream_cross: one roads point took up to 5.6 ms in frame)
 const BLOCK_CELL := 160.0
 const BLOCK_RANGE := 480.0
-const FURN_CELL := 80.0
+const FURN_CELL := 320.0   # 12-31 night: 80 -> 320 m: 16x fewer per-cell street furniture draws (phone lag at Azadi)
 ## Phase 10u (living city, density by place): shop fronts and the squares are busy, side streets quiet.
 ## A 40 m cell that holds a shops row or a corner building counts as a shop cell (filled as buildings
 ## are built, main thread). busy_at() is 1.0 within one cell of a shop cell or near a square, else QUIET.
@@ -1960,9 +1960,9 @@ const BOOTH := "phone_booth"
 const JOUB_STEP := 10.0
 const JOUB_ALONG := 0.9      # the model's joob centre (local z) sits on the painted joob, hw + 0.85 out
 const JOUB_TREE_Z := -1.0    # the model's tree (local x 0)
-const PROP_NEAR := 60.0
-const JOUB_FAR := 260.0
-const KIOSK_FAR := 170.0
+const PROP_NEAR := 80.0
+const JOUB_FAR := 400.0
+const KIOSK_FAR := 300.0
 
 static func joub_on() -> bool:
 	return not Buildings.meshes(JOUB).is_empty()
@@ -2271,7 +2271,7 @@ func _furniture_cell(j: Dictionary) -> bool:
 	var trees: Array = cell[0]
 	var lamps: Array = cell[1]
 	if not trees.is_empty():
-		for part in [["near", 0.0, City.IMPOSTOR_FROM + 40.0], ["far", City.IMPOSTOR_FROM + 40.0, 260.0], ["trunk", 0.0, 150.0]]:
+		for part in [["near", 0.0, City.IMPOSTOR_FROM + 60.0], ["far", City.IMPOSTOR_FROM + 60.0, 360.0], ["trunk", 0.0, 240.0]]:
 			var mm := City.tree_multimesh(_fx[part[0]], trees)
 			var mi := MultiMeshInstance3D.new()
 			mi.name = "Trees_" + part[0]
@@ -2297,7 +2297,7 @@ func _furniture_cell(j: Dictionary) -> bool:
 			mi.multimesh = mm
 			mi.material_override = lamp_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.visibility_range_end = 190.0
+			mi.visibility_range_end = 260.0
 			mi.visibility_range_end_margin = 6.0
 			node.add_child(mi)
 	# Phase 9g: a warm pool of light on the ground under every lamp at night (one additive MultiMesh
@@ -2316,11 +2316,11 @@ func _furniture_cell(j: Dictionary) -> bool:
 		pmi.name = "LampPools"
 		pmi.multimesh = pm
 		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		pmi.visibility_range_end = 160.0
+		pmi.visibility_range_end = 280.0
 		pmi.visible = night_on
 		pmi.add_to_group("lamp_pools")
 		node.add_child(pmi)
-	var props := [[cell[2], "bench", 120.0], [cell[3], "stop", 220.0]]
+	var props := [[cell[2], "bench", 260.0], [cell[3], "stop", 340.0]]
 	for pr in props:
 		var list: Array = pr[0]
 		if list.is_empty():
@@ -2364,7 +2364,7 @@ func _furniture_cell(j: Dictionary) -> bool:
 		mi.name = "Parked"
 		mi.multimesh = mm
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 170.0
+		mi.visibility_range_end = 280.0
 		mi.visibility_range_end_margin = 10.0
 		node.add_child(mi)
 	return cells.is_empty()
@@ -2388,7 +2388,7 @@ func _street_signs(node: Node3D, list: Array) -> void:
 	mi.name = "Props_sign"
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = SIGN_RANGE
+	mi.visibility_range_end = 280.0   # the pole MultiMesh is centred on the 320 m cell; labels keep SIGN_RANGE
 	mi.visibility_range_end_margin = 5.0
 	node.add_child(mi)
 	if _sign_font == null:
@@ -2574,24 +2574,30 @@ func _blocks_cell(j: Dictionary) -> bool:
 	var b: Array = j["data"]["bld"]
 	var all_ids := ids
 	if Buildings.enabled():
-		ids = _model_buildings(j, ids)   # Phase 10k: the boxes a model took are drawn as that model
-	var mm := _box_multimesh(b, ids)
+		ids = _model_buildings(j, all_ids)   # Phase 10k: the boxes a model took are drawn as that model
+	var took_some := ids.size() < all_ids.size()
 	var parent := (j["node"] as Node3D).get_node("Blocks")
+	var mm := _box_multimesh(b, ids)
+	var tw := MultiMeshInstance3D.new()
+	# the map twin keeps a box for every building, modelled ones included (the map camera is high up)
+	tw.multimesh = mm if not took_some else _box_multimesh(b, all_ids)
+	tw.layers = MAP_LAYER
+	tw.material_override = flat(MAP_BLOCK)
+	tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(tw)
+	# 12-31 night: when a cell has modelled buildings, the near boxes (unmodelled only) stop at LOD0 and
+	# the far box mesh (BlockCellFar, all buildings) takes over from there — one box draw per near cell,
+	# not two. A cell with no model keeps one box mesh to BLOCK_RANGE as before.
+	if took_some and ids.is_empty():
+		return cells.is_empty()
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "BlockCell"
 	mmi.multimesh = mm
 	mmi.material_override = City.facade_mat()
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = BLOCK_RANGE
-	mmi.visibility_range_end_margin = 20.0
+	mmi.visibility_range_end = Buildings.LOD0 if took_some else BLOCK_RANGE
+	mmi.visibility_range_end_margin = 6.0 if took_some else 20.0
 	parent.add_child(mmi)
-	var tw := MultiMeshInstance3D.new()
-	# the map twin keeps a box for every building, modelled ones included (the map camera is high up)
-	tw.multimesh = mm if all_ids.size() == ids.size() else _box_multimesh(b, all_ids)
-	tw.layers = MAP_LAYER
-	tw.material_override = flat(MAP_BLOCK)
-	tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(tw)
 	return cells.is_empty()
 
 static func _box_multimesh(b: Array, ids: PackedInt32Array) -> MultiMesh:
@@ -2646,38 +2652,31 @@ func _model_buildings(j: Dictionary, ids: PackedInt32Array) -> PackedInt32Array:
 	for name: String in by_model:
 		var xfs: Array = by_model[name]
 		var ms := Buildings.meshes(name)
-		var near_end: float = Buildings.CATALOG[name][3]
-		for part in ["near", "far"]:
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = ms[part]
-			mm.instance_count = xfs.size()
-			for i in xfs.size():
-				mm.set_instance_transform(i, xfs[i])
-			var mi := MultiMeshInstance3D.new()
-			mi.name = "Bld_%s_%s" % [name, part]
-			mi.multimesh = mm
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			if part == "near":
-				mi.visibility_range_end = near_end
-				mi.visibility_range_end_margin = 8.0
-			else:
-				mi.visibility_range_begin = near_end
-				mi.visibility_range_begin_margin = 8.0
-				mi.visibility_range_end = Buildings.FAR
-				mi.visibility_range_end_margin = 15.0
-			parent.add_child(mi)
-	for key in props:
-		_prop_pair(parent, KIOSK, props[key][KIOSK], KIOSK_FAR)
-		_prop_pair(parent, BOOTH, props[key][BOOTH], KIOSK_FAR)
+		var near_end: float = Buildings.LOD0
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = ms["near"]
+		mm.instance_count = xfs.size()
+		for i in xfs.size():
+			mm.set_instance_transform(i, xfs[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "Bld_%s_near" % name
+		mi.multimesh = mm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = near_end
+		mi.visibility_range_end_margin = 6.0
+		parent.add_child(mi)
 	if not took.is_empty():
+		# 12-31 night: beyond LOD0 every modelled building is its 12-triangle facade box again (no far
+		# model LOD MultiMesh); the far mesh holds ALL boxes of the cell (left + took) so the near
+		# BlockCell can stop at LOD0 instead of drawing every box twice.
 		var far := MultiMeshInstance3D.new()
 		far.name = "BlockCellFar"
-		far.multimesh = _box_multimesh(b, took)
+		far.multimesh = _box_multimesh(b, ids)
 		far.material_override = City.facade_mat()
 		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far.visibility_range_begin = Buildings.FAR
-		far.visibility_range_begin_margin = 15.0
+		far.visibility_range_begin = Buildings.LOD0
+		far.visibility_range_begin_margin = 6.0
 		far.visibility_range_end = BLOCK_RANGE
 		far.visibility_range_end_margin = 20.0
 		parent.add_child(far)
