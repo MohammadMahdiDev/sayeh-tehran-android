@@ -63,24 +63,33 @@ static func prewarm(mesh: ArrayMesh) -> Dictionary:
 	_shared[id] = {"arrays": arrays, "mats": mats, "grid": grid}
 	return _shared[id]
 
-## This car's own copy of the arrays (copy-on-write: only the surfaces a dent touches are copied).
-static func _cache(mi: MeshInstance3D) -> Dictionary:
-	if mi.has_meta("dent_cache"):
-		return mi.get_meta("dent_cache")
-	var sh := prewarm(mi.get_meta("orig_mesh"))
+## 12-31 (owner: the game lags on a crash): one working copy of the arrays per car. A dent and a
+## split (cracked glass, broken lamp, tail lamp) only edit those arrays in place; the car's own
+## ArrayMesh is rebuilt ONCE per impact frame by flush() instead of once per operation (a stage-2
+## corner hit used to rebuild the whole body mesh three times in the same frame: lamp split, dent,
+## windscreen split).
+static var rebuilds := 0          # body mesh rebuilds so far (smoke CRASHPERF: at most 1 per impact)
+static var last_rebuild_ms := 0.0
+
+static func _work(mi: MeshInstance3D) -> Dictionary:
+	if mi.has_meta("dmg_work"):
+		return mi.get_meta("dmg_work")
+	var orig := mi.mesh as ArrayMesh
+	if not mi.has_meta("orig_mesh"):
+		mi.set_meta("orig_mesh", orig)
+	var sh := prewarm(orig)
 	var arrays := []
 	for a: Array in sh["arrays"]:
 		arrays.append(a.duplicate())
-	var c := {"arrays": arrays, "mats": sh["mats"], "grid": sh["grid"], "mesh": mi.mesh}
-	mi.set_meta("dent_cache", c)
-	return c
+	var w := {"arrays": arrays, "mats": (sh["mats"] as Array).duplicate(), "grid": sh["grid"],
+		"orig": orig, "dirty": false, "n_base": arrays.size()}
+	mi.set_meta("dmg_work", w)
+	return w
 
-static func dent(mi: MeshInstance3D, hit: Vector3, inward: Vector3, depth: float, radius: float, break_lamp: bool) -> int:
+static func dent(mi: MeshInstance3D, hit: Vector3, inward: Vector3, depth: float, radius: float, _break_lamp: bool) -> int:
 	var mesh := mi.mesh as ArrayMesh
 	if mesh == null:
 		return 0
-	if not mi.has_meta("orig_mesh"):
-		mi.set_meta("orig_mesh", mesh)
 	var xf := mi.global_transform
 	var inv := xf.affine_inverse()
 	var hp := inv * hit
@@ -90,11 +99,9 @@ static func dent(mi: MeshInstance3D, hit: Vector3, inward: Vector3, depth: float
 	var sc := xf.basis.get_scale().x
 	var r := radius / sc
 	var dep := depth / sc
-	var t0 := Time.get_ticks_usec()
-	var c := _cache(mi)
-	var t1 := Time.get_ticks_usec()
-	var arrays: Array = c["arrays"]
-	var grid: Dictionary = c["grid"]
+	var w := _work(mi)
+	var arrays: Array = w["arrays"]
+	var grid: Dictionary = w["grid"]
 	var verts := []
 	for a in arrays:
 		verts.append(a[Mesh.ARRAY_VERTEX])
@@ -121,38 +128,53 @@ static func dent(mi: MeshInstance3D, hit: Vector3, inward: Vector3, depth: float
 						touched[si] = true
 	for si in touched:
 		(arrays[si] as Array)[Mesh.ARRAY_VERTEX] = verts[si]
+	if moved > 0:
+		w["dirty"] = true
+	return moved
+
+## Builds this car's own ArrayMesh from the working arrays, once, if a dent or a split changed them.
+static func flush(mi: MeshInstance3D) -> void:
+	if mi == null or not mi.has_meta("dmg_work"):
+		return
+	var w: Dictionary = mi.get_meta("dmg_work")
+	if not w["dirty"]:
+		return
+	var arrays: Array = w["arrays"]
+	var mats: Array = w["mats"]
+	var old := mi.mesh
 	var overrides := []
-	for s in mesh.get_surface_count():
+	for s in old.get_surface_count():
 		overrides.append(mi.get_surface_override_material(s))
+	var t0 := Time.get_ticks_usec()
 	var out := ArrayMesh.new()
 	for s in arrays.size():
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays[s])
-		out.surface_set_material(s, c["mats"][s])
-	# surfaces split off later (cracked glass, broken lamp) live after the cached ones: keep them
-	for s in range(arrays.size(), mesh.get_surface_count()):
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(s))
-		out.surface_set_material(s, mesh.surface_get_material(s))
-	var t2 := Time.get_ticks_usec()
+		out.surface_set_material(s, mats[s])
 	mi.mesh = out
-	c["mesh"] = out
-	if OS.has_environment("SAYEH_DEBUG"):
-		print("DENT cache %.2f ms, move+rebuild %.2f ms, moved %d" % [(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, moved])
 	for s in overrides.size():
 		if overrides[s]:
 			mi.set_surface_override_material(s, overrides[s])
-	return moved
+	w["dirty"] = false
+	rebuilds += 1
+	last_rebuild_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	if OS.has_environment("SAYEH_DEBUG"):
+		print("DENT rebuild %.2f ms, surfaces %d" % [last_rebuild_ms, arrays.size()])
 
 static func restore(mi: MeshInstance3D) -> void:
 	if mi == null or not mi.has_meta("orig_mesh"):
 		return
+	var w: Dictionary = mi.get_meta("dmg_work") if mi.has_meta("dmg_work") else {}
+	var orig: ArrayMesh = w.get("orig", mi.mesh)
 	var overrides := []
 	for s in mi.mesh.get_surface_count():
 		overrides.append(mi.get_surface_override_material(s))
-	mi.mesh = mi.get_meta("orig_mesh")
+	mi.mesh = orig
 	mi.remove_meta("orig_mesh")
+	if mi.has_meta("dmg_work"):
+		mi.remove_meta("dmg_work")
 	if mi.has_meta("dent_cache"):
 		mi.remove_meta("dent_cache")
-	for s in mi.mesh.get_surface_count():
+	for s in orig.get_surface_count():
 		if s < overrides.size() and overrides[s]:
 			mi.set_surface_override_material(s, overrides[s])
 
@@ -213,51 +235,46 @@ static func _split_off(mi: MeshInstance3D, pick: Callable, want: Callable, to: M
 	var mesh := mi.mesh as ArrayMesh
 	if mesh == null:
 		return 0
-	if not mi.has_meta("orig_mesh"):
-		mi.set_meta("orig_mesh", mesh)
-	var overrides := []
-	for s in mesh.get_surface_count():
-		overrides.append(mi.get_surface_override_material(s))
-	var out := ArrayMesh.new()
+	var w := _work(mi)
+	var arrays: Array = w["arrays"]
+	var mats: Array = w["mats"]
 	var extra := []
 	var moved := 0
-	for s in mesh.get_surface_count():
-		var a := mesh.surface_get_arrays(s)
-		var mat := mesh.surface_get_material(s)
-		if pick.call(mat):
-			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-			var nrm: PackedVector3Array = a[Mesh.ARRAY_NORMAL] if a[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
-			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-			if idx.is_empty():
-				for i in v.size():
-					idx.append(i)
-			var keep := PackedInt32Array()
-			var gone := PackedInt32Array()
-			for t in range(0, idx.size() - 2, 3):
-				var cc := (v[idx[t]] + v[idx[t + 1]] + v[idx[t + 2]]) / 3.0
-				var nn := (v[idx[t + 1]] - v[idx[t]]).cross(v[idx[t + 2]] - v[idx[t]]).normalized()
-				if not nrm.is_empty():
-					nn = (nrm[idx[t]] + nrm[idx[t + 1]] + nrm[idx[t + 2]]).normalized()
-				var dst := gone if want.call(cc, nn) else keep
-				dst.append(idx[t]); dst.append(idx[t + 1]); dst.append(idx[t + 2])
-			if not gone.is_empty():
-				moved += gone.size() / 3
-				var b := a.duplicate()
-				b[Mesh.ARRAY_INDEX] = gone
-				b[Mesh.ARRAY_COLOR] = null
-				extra.append(b)
-				if keep.is_empty():
-					keep = PackedInt32Array([0, 0, 0])
-				a[Mesh.ARRAY_INDEX] = keep
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		out.surface_set_material(s, mat)
+	for s in int(w["n_base"]):
+		var mat: Material = mats[s]
+		if not pick.call(mat):
+			continue
+		var a: Array = arrays[s]
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var nrm: PackedVector3Array = a[Mesh.ARRAY_NORMAL] if a[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if idx.is_empty():
+			for i in v.size():
+				idx.append(i)
+		var keep := PackedInt32Array()
+		var gone := PackedInt32Array()
+		for t in range(0, idx.size() - 2, 3):
+			var cc := (v[idx[t]] + v[idx[t + 1]] + v[idx[t + 2]]) / 3.0
+			var nn := (v[idx[t + 1]] - v[idx[t]]).cross(v[idx[t + 2]] - v[idx[t]]).normalized()
+			if not nrm.is_empty():
+				nn = (nrm[idx[t]] + nrm[idx[t + 1]] + nrm[idx[t + 2]]).normalized()
+			var dst := gone if want.call(cc, nn) else keep
+			dst.append(idx[t]); dst.append(idx[t + 1]); dst.append(idx[t + 2])
+		if not gone.is_empty():
+			moved += gone.size() / 3
+			var b: Array = a.duplicate()
+			b[Mesh.ARRAY_INDEX] = gone
+			b[Mesh.ARRAY_COLOR] = null
+			extra.append(b)
+			if keep.is_empty():
+				keep = PackedInt32Array([0, 0, 0])
+			a[Mesh.ARRAY_INDEX] = keep
+			arrays[s] = a
 	for b in extra:
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, b)
-		out.surface_set_material(out.get_surface_count() - 1, to)
-	mi.mesh = out
-	for s in overrides.size():
-		if overrides[s]:
-			mi.set_surface_override_material(s, overrides[s])
+		arrays.append(b)
+		mats.append(to)
+	if moved > 0:
+		w["dirty"] = true
 	return moved
 
 ## The windscreen: glass in the front half, high up, facing forward and up. Returns triangles cracked.

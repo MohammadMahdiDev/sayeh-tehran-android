@@ -376,19 +376,10 @@ func take_hit(closing: float, at := Vector3.INF) -> void:
 	if mode == Mode.PLAYER:
 		last_hit_dir = (global_position - at) * Vector3(1, 0, 1)
 		last_hit_dir = last_hit_dir.normalized() if last_hit_dir.length() > 0.01 else Vector3.ZERO
-		if closing >= HEAVY_HIT:
-			_hit_stop()
-
-## owner 12-30: a heavy crash holds the world for about 40 ms (sound keeps playing) so the hit lands.
-## One at a time, and never again within a second, so a scrape cannot stutter the game.
-static var _stop_until := 0
-func _hit_stop() -> void:
-	var now := Time.get_ticks_msec()
-	if now < _stop_until or not is_inside_tree():
-		return
-	_stop_until = now + 1000
-	Engine.time_scale = 0.05
-	get_tree().create_timer(0.04, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
+	# 12-31 (owner: «موقع تصادف بازی ی لگ میده»): the 40 ms hit-stop (Engine.time_scale = 0.05,
+	# owner 12-30) is gone. At 30 Hz on the phone it froze the whole world for one or two frames
+	# right at the crash and read as a lag spike; the hit still lands through the player's
+	# directional camera shake and FOV kick (_on_crash), which cost no frame time.
 
 func repair() -> void:
 	health = 100.0
@@ -473,6 +464,8 @@ func _show_damage() -> void:
 	if damage_level >= 4 and not visual.has_meta("bent"):
 		visual.set_meta("bent", {"side": _worst_side, "camber": 0.16})
 		CarModels.roll_wheels(visual, roll, -steer * 0.45)
+	# 12-31 crash lag: all the edits of this hit (dent, lamp split, windscreen split) become one mesh
+	CarDamage.flush(body)
 	if damage_level == 0:
 		return
 	if _smoke == null:
@@ -519,20 +512,13 @@ static func _scratches() -> Texture2D:
 	_scratch = ImageTexture.create_from_image(img)
 	return _scratch
 
-static func _make_smoke() -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.lifetime = 1.6
-	p.local_coords = false
-	p.direction = Vector3(0, 1, 0)
-	p.spread = 20.0
-	p.gravity = Vector3(0, 0.8, 0)
-	p.initial_velocity_min = 0.6
-	p.scale_amount_min = 0.8
-	p.scale_amount_max = 1.6
-	var fade := Gradient.new()
-	fade.set_color(0, Color(1, 1, 1, 1))
-	fade.set_color(1, Color(1, 1, 1, 0))
-	p.color_ramp = fade
+## 12-31 crash lag: the smoke wisp's mesh, material and soft texture are made once (Car.prewarm_damage
+## on the loading screen) and shared by every car, so the first hit never builds a texture on the
+## impact frame. Only the CPUParticles3D node itself is made per damaged car.
+static var _smoke_mesh: QuadMesh
+static func _smoke_mesh_get() -> QuadMesh:
+	if _smoke_mesh != null:
+		return _smoke_mesh
 	var q := QuadMesh.new()
 	q.size = Vector2(0.7, 0.7)
 	var m := StandardMaterial3D.new()
@@ -550,7 +536,34 @@ static func _make_smoke() -> CPUParticles3D:
 	soft.gradient = g
 	m.albedo_texture = soft
 	q.material = m
-	p.mesh = q
+	_smoke_mesh = q
+	return _smoke_mesh
+
+## Everything a crash path would otherwise build lazily on the impact frame: scratch texture, paint
+## shader, smoke mesh, dark lamp and cracked glass materials. Called on the loading screen.
+static func prewarm_damage() -> void:
+	_scratches()
+	if _paint_shader == null:
+		_paint_shader = load("res://shaders/car_paint.gdshader")
+	_smoke_mesh_get()
+	CarDamage.broken_lamp_mat()
+	CarDamage.cracked_glass_mat()
+
+static func _make_smoke() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.lifetime = 1.6
+	p.local_coords = false
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 20.0
+	p.gravity = Vector3(0, 0.8, 0)
+	p.initial_velocity_min = 0.6
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 1.6
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 1))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	p.color_ramp = fade
+	p.mesh = _smoke_mesh_get()
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p
 

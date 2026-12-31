@@ -1528,6 +1528,12 @@ func _tunnel_signs(j: Dictionary) -> void:
 
 ## Roads stage 4f (2026-12-30): the parapets stop the player's car where the deck is above 1.5 m (a wall
 ## per side per segment in one trimesh a tile, layer 1; traffic detects nothing itself, a car below passes under them).
+## 12-31 (owner's screenshot: the Tara nose-in inside the grey side of a ramp): the wall used to
+## start at the deck surface and exist only where the deck was 1.5 m up or more, so the solid
+## embankment sides of every ramp below that were open: a car on the ground drove straight into the
+## hollow ramp. Every ramp segment now walls its side from deck_bottom(y) (the ground on a low ramp,
+## the slab underside above) up to the parapet top, tapering to nothing at the foot so the opening
+## from ground level stays clear.
 static var deck_walls_built := 0   # smoke
 
 static func _deck_walls(j: Dictionary, decks: Array) -> void:
@@ -1543,15 +1549,19 @@ static func _deck_walls(j: Dictionary, decks: Array) -> void:
 		for i in m - 1:
 			var a: Vector3 = pts[i]
 			var b: Vector3 = pts[i + 1]
-			if minf(a.y, b.y) < 1.5:
+			if maxf(a.y, b.y) < 0.1:
 				continue
 			var oa: Vector3 = sides[i] * (hw + 0.15)
 			var ob: Vector3 = sides[i + 1] * (hw + 0.15)
-			var ha := maxf(deck_parapet(a.y), 1.2)
-			var hb := maxf(deck_parapet(b.y), 1.2)
+			var ba := deck_bottom(a.y)
+			var bb := deck_bottom(b.y)
+			# barrier above the deck: at least 1.2 m once the deck is 1.5 m up (as before), the
+			# visual parapet on the low ramp, so the wall fades out at the ramp's foot
+			var ha := maxf(deck_parapet(a.y), 1.2 * clampf(a.y - 0.5, 0.0, 1.0))
+			var hb := maxf(deck_parapet(b.y), 1.2 * clampf(b.y - 0.5, 0.0, 1.0))
 			for k: float in [1.0, -1.0]:
-				var a0 := Vector3(a.x + oa.x * k, a.y, a.z + oa.z * k)
-				var b0 := Vector3(b.x + ob.x * k, b.y, b.z + ob.z * k)
+				var a0 := Vector3(a.x + oa.x * k, ba, a.z + oa.z * k)
+				var b0 := Vector3(b.x + ob.x * k, bb, b.z + ob.z * k)
 				var a1 := Vector3(a0.x, a.y + ha, a0.z)
 				var b1 := Vector3(b0.x, b.y + hb, b0.z)
 				faces.append_array(PackedVector3Array([a0, b0, b1, a0, b1, a1]))

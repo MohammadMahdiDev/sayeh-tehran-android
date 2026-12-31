@@ -584,6 +584,11 @@ func _auto_fallback(avg: float) -> void:
 ## one of each car model and person, 6 m in front of the camera, colour and shadow pass, 3 frames.
 var _skip_warm := false
 func _warm_up() -> void:
+	# 12-31 crash lag: everything a crash would build on its impact frame is built here instead:
+	# the crash sounds, the damage materials/textures and the whole crash FX pool.
+	Sfx.prewarm_crash()
+	Car.prewarm_damage()
+	CarFx.prewarm(self)
 	# v9.3: each model's body read once for dents (a first hit used to stall ~6-17 ms reading it)
 	for c: Car in cars + traffic:
 		var bm := c.visual.get_node_or_null("Body") as MeshInstance3D
@@ -640,7 +645,7 @@ func _warm_up() -> void:
 	# v9.3 damage materials (paint shader, cracked glass, broken lamp) compiled behind the loading screen
 	var paint_sm := ShaderMaterial.new()
 	paint_sm.shader = load("res://shaders/car_paint.gdshader")
-	for wm: Material in [CarDamage.cracked_glass_mat(), CarDamage.broken_lamp_mat(), paint_sm]:
+	for wm: Material in [CarDamage.cracked_glass_mat(), CarDamage.broken_lamp_mat(), paint_sm, Car._smoke_mesh_get().material]:
 		var q := MeshInstance3D.new()
 		q.mesh = BoxMesh.new()
 		q.material_override = wm
@@ -648,8 +653,12 @@ func _warm_up() -> void:
 		x += 1.0
 		hold.add_child(q)
 	hold.global_transform = cam.global_transform * Transform3D(Basis.IDENTITY, Vector3(0, -1.0, -12.0))
+	# 12-31 crash lag: one burst of every crash emitter in front of the camera behind the loading
+	# screen, so the spark, glass and dust materials are compiled and drawn before the first crash.
+	CarFx.burst(hold, hold.global_transform * Vector3(x + 0.5, 0.5, 0), hold.global_transform * Vector3(x + 0.5, 0.0, 0), 12.0)
 	for i in 4:
 		await get_tree().process_frame
+	CarFx.quench()
 	hold.queue_free()
 
 ## E1 (graphics stage): distance haze and a mild grade for the golden hour, values only on passes that

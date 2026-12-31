@@ -2299,6 +2299,84 @@ func _taillight_test() -> String:
 		return "taillight: broke=%s dark=%s dark_r=%s red_l=%s reset=%s" % [str(broke), str(dark), str(dark_r), str(red_l), str(reset)]
 	return ""
 
+## 12-31 (owner: «موقع تصادف بازی ی لگ میده»): a crash must stay cheap on the main thread.
+## - the loading screen prewarms the crash sounds, damage materials/textures and the whole crash
+##   emitter pool (no node, texture or material is made on an impact frame);
+## - no hard hit-stop: Engine.time_scale stays 1.0 right after a heavy hit;
+## - the body mesh is rebuilt at most ONCE per hit frame: a rear hit (tail lamp split + dent),
+##   a hard front hit (dent + sparks/glass), and the stage-2 frame (windscreen split + headlight
+##   split + dent) are one rebuild each, never one per operation.
+func _crashperf_test() -> String:
+	var pre_sfx := true
+	for n in ["crash_light", "crash_medium", "crash_heavy", "skid_1"]:
+		pre_sfx = pre_sfx and Sfx._cache.has("v3:" + n)
+	var pre_fx: bool = CarFx.is_warm() and CarFx.created >= CarFx.POOL * 3
+	var pre_dmg: bool = Car._smoke_mesh != null and Car._scratch != null and Car._paint_shader != null
+	var c := Car.new()
+	add_child(c)
+	c.setup("tara", Color(0.9, 0.9, 0.9), false)
+	c.mode = Car.Mode.PARKED
+	c.global_transform = Transform3D(Basis(), Vector3(Car.focus.x, 0.0, Car.focus.z) + Vector3(0.0, 0.0, 22.0))
+	var fx0: int = CarFx.created
+	# 1) rear corner hit 8 m/s: tail lamp split, dent, sparks + dust
+	var r0: int = CarDamage.rebuilds
+	var t0 := Time.get_ticks_usec()
+	c.take_hit(8.0, c.global_transform * Vector3(c.half_w * 0.6, 0.8, c.half_l))
+	var rear_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var rear_rb: int = CarDamage.rebuilds - r0
+	var rear_ok: bool = c.tail_broken == 1 and c.dents > 0 and rear_rb <= 1 and Engine.time_scale == 1.0
+	# 2) hard front hit 14 m/s: dent + sparks + dust + glass
+	r0 = CarDamage.rebuilds
+	t0 = Time.get_ticks_usec()
+	c.take_hit(14.0, c.global_transform * Vector3(0.0, 0.7, -c.half_l))
+	var front_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var front_rb: int = CarDamage.rebuilds - r0
+	var front_ok: bool = front_rb <= 1 and Engine.time_scale == 1.0 and c._smoke != null
+	# 3) the stage-2 frame: windscreen split + headlight split + dent in one go, one rebuild
+	r0 = CarDamage.rebuilds
+	t0 = Time.get_ticks_usec()
+	c.take_hit(14.0, c.global_transform * Vector3(0.0, 0.7, -c.half_l))
+	var glass_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var glass_rb: int = CarDamage.rebuilds - r0
+	var glass_ok: bool = c.damage_level >= 2 and c.cracked > 0 and c.lamp_broken > 0 and glass_rb <= 1 and Engine.time_scale == 1.0
+	# 4) repeat hits on the same car: never more than one rebuild, never a new emitter
+	var worst_ms := 0.0
+	var worst_rb := 0
+	for k in 6:
+		r0 = CarDamage.rebuilds
+		t0 = Time.get_ticks_usec()
+		c.take_hit(9.0, c.global_transform * Vector3(c.half_w * 0.5, 0.7, c.half_l))
+		worst_ms = maxf(worst_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+		worst_rb = maxi(worst_rb, CarDamage.rebuilds - r0)
+		await get_tree().process_frame
+	var no_new_fx: bool = CarFx.created == fx0
+	# 5) guardrail tick: the pooled burst + light tick builds nothing and makes no freeze
+	r0 = CarDamage.rebuilds
+	t0 = Time.get_ticks_usec()
+	CarFx.burst(c.get_parent(), c.global_position + Vector3(1.0, 0.5, 0.0), c.global_position, 5.0)
+	c._impact_sound(5.0)
+	var rail_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var rail_ok: bool = CarFx.created == fx0 and CarDamage.rebuilds == r0 and Engine.time_scale == 1.0
+	var anim_spark := false
+	for e in CarFx._pool.get("spark", []):
+		if e is CarFx.SparkBurst and (e as CarFx.SparkBurst).active:
+			anim_spark = (e as CarFx.SparkBurst).is_processing()
+	var ok: bool = pre_sfx and pre_fx and pre_dmg and rear_ok and front_ok and glass_ok and worst_rb <= 1 and no_new_fx \
+		and rail_ok and anim_spark and Engine.time_scale == 1.0 \
+		and rear_ms < 50.0 and front_ms < 50.0 and glass_ms < 50.0 and worst_ms < 30.0 and rail_ms < 15.0
+	print("SMOKE CRASHPERF prewarm(sfx=%s fx=%s dmg=%s) rear_ms=%.1f front_ms=%.1f glass_ms=%.1f repeat_ms=%.1f rail_ms=%.1f rebuilds=%d/%d/%d worst_rb=%d fx_new=%d ts=%.2f spark_anim=%s tail=%d cracked=%d lamp=%d stage=%d ok=%s" % [
+		str(pre_sfx), str(pre_fx), str(pre_dmg), rear_ms, front_ms, glass_ms, worst_ms, rail_ms,
+		rear_rb, front_rb, glass_rb, worst_rb, CarFx.created - fx0, Engine.time_scale, str(anim_spark),
+		c.tail_broken, c.cracked, c.lamp_broken, c.damage_level, str(ok)])
+	c.repair()
+	remove_child(c)
+	c.queue_free()
+	if not ok:
+		return "crash perf: prewarm=%s/%s/%s rear=%s front=%s glass=%s worst_rb=%d new_fx=%d spark=%s ms=%.1f/%.1f/%.1f/%.1f/%.1f" % [
+			str(pre_sfx), str(pre_fx), str(pre_dmg), str(rear_ok), str(front_ok), str(glass_ok), worst_rb,
+			CarFx.created - fx0, str(anim_spark), rear_ms, front_ms, glass_ms, worst_ms, rail_ms]
+	return ""
+
 func _road_detail_test() -> String:
 	var p := Vector3(123.4, 0, -56.7)
 	var stable := Streamer.hash01(p, 2) == Streamer.hash01(p, 2) and Streamer.decal_plan(p) == Streamer.decal_plan(p)
@@ -2737,6 +2815,11 @@ func _smoke() -> void:
 		crash_err = await _queue_test()
 	if crash_err != "":
 		push_error("SMOKE FAIL: " + crash_err)
+		get_tree().quit(1)
+		return
+	var cperf_err := await _crashperf_test()
+	if cperf_err != "":
+		push_error("SMOKE FAIL: " + cperf_err)
 		get_tree().quit(1)
 		return
 	var roll_err := _rollover_test()
@@ -3242,6 +3325,11 @@ func _smoke() -> void:
 		print("SMOKE FAIL: " + f3_err)
 		get_tree().quit(1)
 		return
+	var dw_err := await _deck_wall_test()
+	if dw_err != "":
+		print("SMOKE FAIL: " + dw_err)
+		get_tree().quit(1)
+		return
 	var eram_err := _eram_sign_trees_test()
 	if eram_err != "":
 		print("SMOKE FAIL: " + eram_err)
@@ -3586,6 +3674,64 @@ func _f3_rules_test() -> String:
 ## 3) a pier never stands on ground road asphalt (skipped / shifted), pins piers_on_road = 0
 ## 4) a dead car on a bridge deck lets the player out onto the deck top beside the car (on_deck, not trapped)
 ## 5) the three avenue pedestrian overpasses stand clear of the driving lanes (lanes_blocked = 0)
+## 12-31 (owner's screenshot: the Tara nose-in inside the grey side of a ramp): the side walls of a
+## ramp are solid collision all the way down to the ground (rays at 0.4 m and 1.2 m above the ground
+## hit the wall on a part of the ramp well below the old 1.5 m start), and a car driven at the side of
+## a low ramp is stopped outside the wall instead of clipping into the hollow embankment. The walls
+## stay on the sides only: the ramp's foot opening has no face across it.
+func _deck_wall_test() -> String:
+	var node := Node3D.new()
+	add_child(node)
+	var cx := 5150.0
+	var pts := [cx, 0.0, 5070.0, cx, 1.2, 5055.0, cx, 2.4, 5040.0]
+	var j := {"file": "_test_ramp", "node": node, "data": {"decks": [[0, 8.0, pts]], "signs": []}, "segs": PackedFloat32Array(), "grid": {}}
+	Streamer._decks(j)
+	var dw := node.get_node_or_null("DeckWalls") as StaticBody3D
+	var faces := PackedVector3Array()
+	if dw != null and dw.get_child_count() > 0 and (dw.get_child(0) as CollisionShape3D).shape is ConcavePolygonShape3D:
+		faces = ((dw.get_child(0) as CollisionShape3D).shape as ConcavePolygonShape3D).get_faces()
+	var lowest := 1e9
+	var highest := -1e9
+	var on_side := not faces.is_empty()
+	for v in faces:
+		lowest = minf(lowest, v.y)
+		highest = maxf(highest, v.y)
+		if absf(absf(v.x - cx) - (4.0 + 0.15)) > 0.02:
+			on_side = false
+	var wall_ok: bool = dw != null and dw.collision_layer == 1 and faces.size() >= 24 and on_side and lowest < 0.05 and highest > 2.0
+	var ray_hits := 0
+	for ry: float in [0.4, 1.2]:
+		var q := PhysicsRayQueryParameters3D.create(Vector3(cx + 8.0, ry, 5047.0), Vector3(cx, ry, 5047.0))
+		q.collision_mask = 1
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty() and absf((hit["position"] as Vector3).x - (cx + 4.15)) < 0.1:
+			ray_hits += 1
+	var wc := Car.new()
+	add_child(wc)
+	wc.setup("tara", Color(0.9, 0.9, 0.9), false)
+	wc.global_transform = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(cx + 4.15 + 4.0, 0.0, 5047.0))
+	wc.mode = Car.Mode.PARKED
+	wc.speed = 9.0
+	wc.collision_mask = 1 | 2 | City.LAYER_KERB
+	var min_x := wc.global_position.x
+	for i in 60:
+		Car.focus = wc.global_position
+		wc.drive(1.0 if i < 25 else 0.0, 0.0, 1.0 / 60.0)
+		await get_tree().physics_frame
+		min_x = minf(min_x, wc.global_position.x)
+	var stop_ok: bool = min_x > cx + 4.15 + 1.2 and absf(wc.speed) < 3.0
+	var ok: bool = wall_ok and ray_hits == 2 and stop_ok
+	print("SMOKE DECKWALL tris=%d layer=%d low=%.2f high=%.2f side_only=%s rays=%d/2 car_min_x=%.2f wall_x=%.2f speed=%.1f ok=%s" % [
+		faces.size() / 3, dw.collision_layer if dw != null else -1, lowest if not faces.is_empty() else 0.0, highest, str(on_side), ray_hits, min_x, cx + 4.15, wc.speed, str(ok)])
+	remove_child(wc)
+	wc.queue_free()
+	Streamer._deck_add("_test_ramp", {})
+	remove_child(node)
+	node.queue_free()
+	if not ok:
+		return "deck wall: tris=%d side=%s low=%.2f high=%.2f rays=%d car_min_x=%.2f (wall %.2f) speed=%.1f" % [faces.size() / 3, str(on_side), lowest, highest, ray_hits, min_x, cx + 4.15, wc.speed]
+	return ""
+
 func _roads_1230_test() -> String:
 	# ---- 1) Tara tail lamps
 	var tc := Car.new()

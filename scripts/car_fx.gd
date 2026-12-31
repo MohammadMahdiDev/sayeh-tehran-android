@@ -2,9 +2,12 @@ class_name CarFx
 extends RefCounted
 ## Phase 9f: a hit throws a short spray of sparks from the contact point and, on a hard hit, glass
 ## crumbs that bounce on the road. CPU particles, one shot, freed after a second (Compatibility renderer).
+## 12-31 crash lag: every emitter, mesh, material and texture a crash needs is built once on the
+## loading screen (prewarm) under one hidden node; an impact frame only re-fires a pooled emitter.
 
 static var _spark_mesh: QuadMesh
 static var _glass_mesh: BoxMesh
+static var _dust_mesh: QuadMesh
 
 static func _init_meshes() -> void:
 	if _spark_mesh:
@@ -32,6 +35,8 @@ const POOL := 3
 static var _pool := {}
 static var _next := {}
 static var created := 0   # emitters ever made (smoke test: stays at most 3 x POOL)
+static var _root: Node3D  # hidden holder of the pooled emitters (prewarm)
+static var _warmed := false
 
 ## 12-31 (owner: bouncing crash sparks at the impact point): the sparks are a tiny MultiMesh of
 ## SPARK_N billboard quads simulated by hand (one draw call per burst) so they really BOUNCE off the
@@ -53,6 +58,7 @@ class SparkBurst extends MultiMeshInstance3D:
 	func fire(at: Vector3, dir: Vector3, strength: float, fy: float) -> void:
 		active = true
 		visible = true
+		set_process(true)
 		age = 0.0
 		bounces = 0
 		floor_y = fy
@@ -64,6 +70,11 @@ class SparkBurst extends MultiMeshInstance3D:
 			var side := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(0.25, 1.0), _rng.randf_range(-1.0, 1.0))
 			vel[i] = (dir * 1.6 + side).normalized() * _rng.randf_range(2.0, top)
 		_write()
+
+	## The live animation: while a burst is active the sparks fly and bounce every frame.
+	func _process(delta: float) -> void:
+		if active:
+			step(delta)
 
 	## One simulation step (called from _process, and directly by the smoke test).
 	func step(delta: float) -> void:
@@ -83,6 +94,7 @@ class SparkBurst extends MultiMeshInstance3D:
 		if age >= LIFE:
 			active = false
 			visible = false
+			set_process(false)
 		else:
 			_write()
 
@@ -97,7 +109,7 @@ class SparkBurst extends MultiMeshInstance3D:
 			multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(s, s, s)), pos[i]))
 			multimesh.set_instance_color(i, c)
 
-static func _make_spark(parent: Node) -> SparkBurst:
+static func _make_spark() -> SparkBurst:
 	_init_meshes()
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -108,22 +120,107 @@ static func _make_spark(parent: Node) -> SparkBurst:
 	s.multimesh = mm
 	s.custom_aabb = AABB(Vector3(-4000, -50, -4000), Vector3(8000, 500, 8000))
 	s.visible = false
+	s.set_process(false)
 	return s
 
-static func _take(kind: String, parent: Node, make: Callable) -> Node3D:
+## One raw pooled emitter of `kind` (spark, glass, dust); not in the tree yet.
+static func _make(kind: String) -> Node3D:
+	if kind == "spark":
+		return _make_spark()
+	if kind == "glass":
+		_init_meshes()
+		var e := CPUParticles3D.new()
+		e.one_shot = true
+		e.mesh = _glass_mesh
+		e.amount = 30
+		e.explosiveness = 0.9
+		e.lifetime = 0.6
+		e.spread = 70.0
+		e.initial_velocity_min = 1.5
+		e.gravity = Vector3(0, -12.0, 0)
+		e.angular_velocity_min = -360.0
+		e.angular_velocity_max = 360.0
+		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		e.emitting = false
+		return e
+	_dust_mesh_get()
+	var d := CPUParticles3D.new()
+	d.one_shot = true
+	d.mesh = _dust_mesh
+	d.amount = 12
+	d.explosiveness = 0.85
+	d.lifetime = 1.1
+	d.spread = 80.0
+	d.initial_velocity_min = 0.6
+	d.gravity = Vector3(0, 0.4, 0)
+	d.damping_min = 1.5
+	d.damping_max = 2.5
+	d.scale_amount_min = 0.7
+	d.scale_amount_max = 1.3
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0.6))
+	sc.add_point(Vector2(1, 2.2))
+	d.scale_amount_curve = sc
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.55))
+	ramp.set_color(1, Color(0.55, 0.54, 0.52, 0.0))
+	d.color_ramp = ramp
+	d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	d.emitting = false
+	return d
+
+## 12-31 crash lag: builds the whole crash pool once (POOL sparks, POOL glass, POOL dust) plus their
+## meshes, materials and the soft dust texture, all under one hidden node that outlives any car, so
+## a crash frame never makes a node, a material or a texture.
+static func prewarm(root: Node) -> void:
+	if _warmed or root == null or not root.is_inside_tree():
+		return
+	_init_meshes()
+	_soft_dot()
+	_dust_mesh_get()
+	_root = Node3D.new()
+	_root.name = "CrashFx"
+	root.add_child(_root)
+	for kind in ["spark", "glass", "dust"]:
+		var arr := []
+		for i in POOL:
+			var e := _make(kind)
+			e.visible = false
+			_root.add_child(e)
+			arr.append(e)
+		_pool[kind] = arr
+	created += POOL * 3
+	_warmed = true
+
+static func is_warm() -> bool:
+	return _warmed
+
+## Puts every pooled emitter out (after the loading-screen warm-up burst, or when the game pauses).
+static func quench() -> void:
+	for k in _pool:
+		for e in _pool[k]:
+			if not is_instance_valid(e):
+				continue
+			if e is SparkBurst:
+				(e as SparkBurst).active = false
+				(e as SparkBurst).set_process(false)
+			elif e is CPUParticles3D:
+				(e as CPUParticles3D).emitting = false
+			e.visible = false
+
+static func _take(kind: String, parent: Node) -> Node3D:
 	var arr: Array = _pool.get(kind, [])
 	arr = arr.filter(func(e): return is_instance_valid(e) and e.is_inside_tree())
 	_pool[kind] = arr
 	if arr.size() < POOL:
-		var e: Node3D = make.call()
-		if e is CPUParticles3D:
-			(e as CPUParticles3D).one_shot = true
-		e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(e)
+		var e := _make(kind)
+		var host: Node = _root if is_instance_valid(_root) and _root.is_inside_tree() else parent
+		host.add_child(e)
 		arr.append(e)
+		_pool[kind] = arr
 		created += 1
 		return e
-	var i: int = (int(_next.get(kind, 0)) + 1) % POOL
+	var i: int = (int(_next.get(kind, 0)) + 1) % arr.size()
 	_next[kind] = i
 	return arr[i]
 
@@ -147,32 +244,32 @@ static func burst(parent: Node, at: Vector3, centre: Vector3, strength: float) -
 	var out := at - centre
 	out.y = 0.0
 	out = out.normalized() if out.length() > 0.01 else Vector3.UP
-	var sp := _take("spark", parent, func(): return _make_spark(parent)) as SparkBurst
+	var sp := _take("spark", parent) as SparkBurst
 	sp.fire(at, (out + Vector3(0, 0.6, 0)).normalized(), strength, centre.y + 0.06)
 	if strength >= 8.0:
 		_dust(parent, at, out, strength)
 	if strength >= 9.0:
-		var gl := _take("glass", parent, func():
-			var e := CPUParticles3D.new()
-			e.mesh = _glass_mesh
-			e.amount = 30
-			e.explosiveness = 0.9
-			e.lifetime = 0.6
-			e.spread = 70.0
-			e.initial_velocity_min = 1.5
-			e.gravity = Vector3(0, -12.0, 0)
-			e.angular_velocity_min = -360.0
-			e.angular_velocity_max = 360.0
-			return e) as CPUParticles3D
+		var gl := _take("glass", parent) as CPUParticles3D
+		gl.visible = true
 		gl.direction = (out + Vector3(0, 0.8, 0)).normalized()
 		gl.initial_velocity_max = 2.5 + strength * 0.25
 		gl.global_position = at + Vector3(0, 0.3, 0)
+		gl.emitting = true
 		gl.restart()
 
 ## Phase 10ai (owner: better crashes): a hard hit also kicks up a grey puff of dust and smoke at the
 ## contact point that spreads and fades in about a second (soft billboard quads, no shadow).
-static var _dust_mesh: QuadMesh
 static func _dust(parent: Node, at: Vector3, out: Vector3, strength: float) -> void:
+	_dust_mesh_get()
+	var d := _take("dust", parent) as CPUParticles3D
+	d.visible = true
+	d.direction = (out + Vector3(0, 0.5, 0)).normalized()
+	d.initial_velocity_max = 1.2 + strength * 0.08
+	d.global_position = at + Vector3(0, 0.2, 0)
+	d.emitting = true
+	d.restart()
+
+static func _dust_mesh_get() -> QuadMesh:
 	if _dust_mesh == null:
 		_dust_mesh = QuadMesh.new()
 		_dust_mesh.size = Vector2(0.6, 0.6)
@@ -183,32 +280,7 @@ static func _dust(parent: Node, at: Vector3, out: Vector3, strength: float) -> v
 		dm.vertex_color_use_as_albedo = true
 		dm.albedo_texture = _soft_dot()
 		_dust_mesh.material = dm
-	var d := _take("dust", parent, func():
-		var e := CPUParticles3D.new()
-		e.mesh = _dust_mesh
-		e.amount = 12
-		e.explosiveness = 0.85
-		e.lifetime = 1.1
-		e.spread = 80.0
-		e.initial_velocity_min = 0.6
-		e.gravity = Vector3(0, 0.4, 0)
-		e.damping_min = 1.5
-		e.damping_max = 2.5
-		e.scale_amount_min = 0.7
-		e.scale_amount_max = 1.3
-		var sc := Curve.new()
-		sc.add_point(Vector2(0, 0.6))
-		sc.add_point(Vector2(1, 2.2))
-		e.scale_amount_curve = sc
-		var ramp := Gradient.new()
-		ramp.set_color(0, Color(0.62, 0.6, 0.56, 0.55))
-		ramp.set_color(1, Color(0.55, 0.54, 0.52, 0.0))
-		e.color_ramp = ramp
-		return e) as CPUParticles3D
-	d.direction = (out + Vector3(0, 0.5, 0)).normalized()
-	d.initial_velocity_max = 1.2 + strength * 0.08
-	d.global_position = at + Vector3(0, 0.2, 0)
-	d.restart()
+	return _dust_mesh
 
 static var _dot: ImageTexture
 static func _soft_dot() -> ImageTexture:

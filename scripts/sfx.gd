@@ -51,6 +51,14 @@ static func variant(base: String, n: int) -> AudioStream:
 	_last[base] = k
 	return v3("%s_%d" % [base, k])
 
+## 12-31 crash lag: the one-shots of a crash (impact tiers, crunch layer, skids, engine events) are
+## read from disk and cached here on the loading screen, so the impact frame never loads or parses
+## an ogg for the first time.
+static func prewarm_crash() -> void:
+	for n in ["crash_light", "crash_medium", "crash_heavy", "skid_1", "skid_2", "skid_3",
+			"engine_stall", "engine_start", "engine_crank_fail"]:
+		v3(n)
+
 ## One-shot positional sound from pack v3 on `parent` (pitch jitter ±`jitter`), freed when done.
 static func play3d(parent: Node3D, stream: AudioStream, db := 0.0, jitter := 0.04, unit := 10.0, bus := "SFX") -> AudioStreamPlayer3D:
 	var p := AudioStreamPlayer3D.new()
