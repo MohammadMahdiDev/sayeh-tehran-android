@@ -5454,11 +5454,24 @@ func _ghost_shadow_test() -> String:
 			lamp_tris += tr
 	var de: Array = ShadowPolicy.draw_estimate(self, START_POS, _sun_ref.directional_shadow_max_distance)
 	var lamp_each: int = StreetLamp.tris
-	print("SMOKE GHOSTSHADOW road_decks=%s decks_built=%d deck_casters=%d tower_casters=%d tower_tris=%d tile_lamps=%d lamp_each=%d ring_lamps=%d near250(mesh=%d mm=%d tris=%d lamps=%d lamp_tris=%d casters=%d) draw_est=%d/%d ok=%s" % [
-		str(Streamer.ROAD_DECKS), Streamer.decks_built, deck_casters, tower_casters, tower_tris, tile_lamps, lamp_each,
-		City.ring_lamp_instances, near_mesh, near_mm, near_tris, lamp_inst, lamp_tris, casters_near, int(de[0]), int(de[1]), str(deck_casters == 0 and tower_casters == 0 and ring_ok and tile_lamps_ok)])
-	if Streamer.ROAD_DECKS or Streamer.decks_built != 0 or deck_casters != 0:
-		return "ghost shadow: deck casters %d %s built=%d" % [deck_casters, str(deck_names), Streamer.decks_built]
+	# a road deck node in any loaded tile (Decks / DecksTop / DeckWalls): must be none
+	var tile_decks := 0
+	if streamer:
+		for f in streamer.tiles:
+			var t: Dictionary = streamer.tiles[f]
+			if t["state"] != "ready":
+				continue
+			for ch in (t["node"] as Node).get_children():
+				if String(ch.name).to_lower().begins_with("deck"):
+					tile_decks += 1
+	# decks_built may be 1 here because the deck unit tests earlier built a synthetic deck (the load-time
+	# zero is what SMOKE NODECKS checks); the real world has no deck node and no deck caster.
+	var gs_ok: bool = not Streamer.ROAD_DECKS and tile_decks == 0 and deck_casters == 0 and tower_casters == 0 and ring_ok and tile_lamps_ok
+	print("SMOKE GHOSTSHADOW road_decks=%s tile_decks=%d deck_casters=%d tower_casters=%d tower_tris=%d tile_lamps=%d lamp_each=%d ring_lamps=%d near250(mesh=%d mm=%d tris=%d lamps=%d lamp_tris=%d casters=%d) draw_est=%d/%d ok=%s" % [
+		str(Streamer.ROAD_DECKS), tile_decks, deck_casters, tower_casters, tower_tris, tile_lamps, lamp_each,
+		City.ring_lamp_instances, near_mesh, near_mm, near_tris, lamp_inst, lamp_tris, casters_near, int(de[0]), int(de[1]), str(gs_ok)])
+	if Streamer.ROAD_DECKS or tile_decks != 0 or deck_casters != 0:
+		return "ghost shadow: tile_decks=%d deck casters %d %s" % [tile_decks, deck_casters, str(deck_names)]
 	if tower_casters != 0 or tower_tris <= 0:
 		return "ghost shadow: Azadi Tower still casts (%d of %d tris)" % [tower_casters, tower_tris]
 	if not ring_ok or not tile_lamps_ok:
