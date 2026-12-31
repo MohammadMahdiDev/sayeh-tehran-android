@@ -614,6 +614,7 @@ func setup(p_model: String, paint: Color, p_taxi := false) -> void:
 	half_l = L * 0.5
 	half_w = W * 0.5
 	_add_lamps()
+	_add_plates()
 	_collect_glass()
 	add_to_group("lamp_cars")
 	sync_lamps()
@@ -857,6 +858,75 @@ func _add_lamps() -> void:
 	_night_nodes.append(pool)
 	visual.add_child(pool)
 
+## 12-31: z of the shell in a wider window around (0, y) for the plates: the front-most (front) or
+## rear-most vertex among the body points within |x| <= 0.30 and |y - y| <= 0.09.
+static func _plate_z(pts: PackedVector3Array, y: float, front: bool, fb: float) -> float:
+	var best := INF if front else -INF
+	for v in pts:
+		if absf(v.x) <= 0.30 and absf(v.y - y) <= 0.09:
+			best = minf(best, v.z) if front else maxf(best, v.z)
+	return fb if is_inf(best) else best
+
+## 12-31 (owner: «پلاک هم ندارن خیلی ماشین‌ها»): a fictional Sayeh-e Tehran plate on the front and
+## rear bumper of every car (not bicycles / motorbikes). The atlas texture is shared (CarPlate); the
+## cell comes from the instance id, so a car keeps its plate for life and traffic varies. Front and
+## rear are one quad pair in one mesh (one draw call per car), on the body holder like the lamps.
+func _add_plates() -> void:
+	if is_bike or pedal or visual == null:
+		return
+	var pts := _body_points()
+	var lo := Vector3(-half_w, 0.0, -half_l)
+	var hi := Vector3(half_w, 1.4, half_l)
+	if not pts.is_empty():
+		lo = pts[0]
+		hi = pts[0]
+		for v in pts:
+			lo = lo.min(v)
+			hi = hi.max(v)
+	var cell: int = CarPlate.cell_for(get_instance_id(), taxi)
+	var r: Rect2 = CarPlate.uv_rect(cell)
+	var u0 := r.position.x
+	var v0 := r.position.y
+	var u1 := r.end.x
+	var v1 := r.end.y
+	var py := clampf(lo.y + 0.30, 0.26, 0.56)
+	var fz := (_plate_z(pts, py, true, lo.z) if not pts.is_empty() else lo.z) - 0.014
+	var bz := (_plate_z(pts, py, false, hi.z) if not pts.is_empty() else hi.z) + 0.014
+	var hw2: float = CarPlate.PLATE_W * 0.5
+	var hh2: float = CarPlate.PLATE_H * 0.5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# rear: seen from behind +X is on the viewer's right, so u grows with +X
+	_plate_quad(st, bz, py, hw2, hh2, u0, v0, u1, v1, Vector3.BACK)
+	# front: seen from the front -X is on the viewer's right, so u runs the other way
+	_plate_quad(st, fz, py, hw2, hh2, u1, v0, u0, v1, Vector3.FORWARD)
+	var m := st.commit()
+	m.surface_set_material(0, CarPlate.material())
+	var holder: Node3D = visual
+	var lp := visual.get_node_or_null("Lean") as Node3D
+	if lp != null:
+		holder = lp
+	var mi := MeshInstance3D.new()
+	mi.name = "Plates"
+	mi.mesh = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 65.0
+	holder.add_child(mi)
+	visual.set_meta("plate", cell)
+
+static func _plate_quad(st: SurfaceTool, z: float, y: float, hw2: float, hh2: float,
+		u_l: float, v_top: float, u_r: float, v_bot: float, nrm: Vector3) -> void:
+	var tl := Vector3(-hw2, y + hh2, z)
+	var tr := Vector3(hw2, y + hh2, z)
+	var br := Vector3(hw2, y - hh2, z)
+	var bl := Vector3(-hw2, y - hh2, z)
+	for tri: Array in [[tl, tr, br, Vector2(u_l, v_top), Vector2(u_r, v_top), Vector2(u_r, v_bot)],
+			[tl, br, bl, Vector2(u_l, v_top), Vector2(u_r, v_bot), Vector2(u_l, v_bot)]]:
+		for k in 3:
+			st.set_normal(nrm)
+			st.set_uv(tri[3 + k])
+			st.add_vertex(tri[k])
+
 ## 12-31: darkens the rear lamp quads on `side` of one lamp patch mesh (a per-car copy; the shared
 ## model mesh stays untouched). Returns null when that mesh has no rear quad on that side.
 func _dark_tail_mesh(src: ArrayMesh, side: float) -> ArrayMesh:
@@ -1006,6 +1076,8 @@ const SPIN_MAX := 1.8
 const HIT_COOL := 0.4   # s: one momentum exchange per pair of cars (owner: a car flew 65 m)
 var _hit_id := 0
 var _hit_t := 0.0
+var rail_hits := 0      # guardrail contacts handled (smoke)
+var rail_knock := 0.0   # largest outward bounce speed given by a guardrail (smoke)
 
 ## Pushes this car (impulse already divided by mass: m/s) at world point `at`.
 func shove(dv: Vector3, at: Vector3) -> void:
@@ -1103,17 +1175,41 @@ func _handle_hits(vel: Vector3) -> void:
 			# glancing hit turns the car a little along the wall.
 			var fwd := -global_transform.basis.z * signf(speed)
 			var head := clampf(-fwd.dot(n), 0.0, 1.0)
-			speed *= lerpf(0.94, 0.2, head * head)
-			if head > 0.9 and closing > 10.0:
-				speed = -speed * 0.12
-			elif head < 0.75:
+			var rail: bool = other != null and String(other.name).begins_with("Guardrail")
+			if rail:
+				# 12-31 (owner: the car stuck dead on the guardrail): a clean glance instead of locking
+				# onto the rail: a light speed loss, a small outward bounce, the nose turned along the
+				# rail, plus the pooled spark burst and a light tick sound (crash_cool pools both).
+				rail_hits += 1
+				speed *= lerpf(0.97, 0.5, head * head)
+				var bk := clampf(closing * 0.4, 0.0, 3.5)
+				knock += n * bk
+				rail_knock = maxf(rail_knock, bk)
+				if head > 0.85 and closing > 8.0:
+					speed = -signf(speed) * minf(absf(speed) * 0.2, 2.0)
 				var along := fwd - n * fwd.dot(n)
-				var turn := atan2(fwd.cross(along).y, fwd.dot(along))
-				rotate_y(clampf(turn, -0.05, 0.05))
-			if closing > 4.0:
-				take_hit(closing, col.get_position())
-				_impact_sound(closing)
+				if along.length_squared() > 0.01:
+					var turn := atan2(fwd.cross(along).y, fwd.dot(along))
+					rotate_y(clampf(turn, -0.06, 0.06))
+				if closing > 2.5 and global_position.distance_squared_to(focus) < 60.0 * 60.0:
+					if crash_cool <= 0.0:
+						CarFx.burst(get_parent(), col.get_position(), global_position, clampf(closing, 3.0, 7.0))
+					_impact_sound(minf(closing, 6.5))
+				if closing > 4.5:
+					take_hit(closing * 0.7, col.get_position())
 				crashed.emit(closing)
+			else:
+				speed *= lerpf(0.94, 0.2, head * head)
+				if head > 0.9 and closing > 10.0:
+					speed = -speed * 0.12
+				elif head < 0.75:
+					var along := fwd - n * fwd.dot(n)
+					var turn := atan2(fwd.cross(along).y, fwd.dot(along))
+					rotate_y(clampf(turn, -0.05, 0.05))
+				if closing > 4.0:
+					take_hit(closing, col.get_position())
+					_impact_sound(closing)
+					crashed.emit(closing)
 
 ## Owner (build 423: crashes still look mechanical): a knocked car slows like one on tyres, not like a
 ## sliding box. The sideways part of the knock scrubs off fast (tyres across the road), the part along

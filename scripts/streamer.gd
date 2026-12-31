@@ -1079,6 +1079,9 @@ const DECK_TOP_LIFT := 0.06
 const DECK_SOLID_FADE := 3.0   # below this height the deck becomes a solid embankment to the ground
 const DECK_SOLID_FULL := 5.0   # from here it is a 1 m slab on piers
 const DECK_PIER_STEP := 24.0
+const DECK_SLOPE := 0.08     # ramp gradient from build_map (8%)
+const DECK_MITER := 0.75     # cap on the miter stretch at a bend (1.33x; was 0.5 = 2x spikes)
+const DECK_LINE_COL := Color(0.84, 0.84, 0.80)
 const DECK_TOP_COL := Color(0.26, 0.26, 0.27)
 const DECK_CONC := Color(0.70, 0.68, 0.64)
 static var decks_built := 0   # smoke
@@ -1108,14 +1111,78 @@ static func deck_parapet(y: float) -> float:
 static func _deck_path(dk: Array) -> Dictionary:
 	var hw := float(dk[1]) * 0.5
 	var src: Array = dk[2]
-	var pts: Array = []
+	var raw: Array = []
 	for i in range(0, src.size() - 2, 3):
 		var q := Vector3(float(src[i]), float(src[i + 1]), float(src[i + 2]))
-		if pts.is_empty() or Vector2(q.x - pts[pts.size() - 1].x, q.z - pts[pts.size() - 1].z).length_squared() > 0.0025:
-			pts.append(q)
+		if raw.is_empty() or Vector2(q.x - raw[raw.size() - 1].x, q.z - raw[raw.size() - 1].z).length_squared() > 0.0025:
+			raw.append(q)
+	# 12-31 (owner: «سطحش خیلی اعوجاج داره»): 36 of 265 decks had a ramp that hopped onto a way running
+	# the other way and folded back over itself (150-176° turns, mitred to a 2x sideways spike and
+	# bow-tie quads across the deck). Split the polyline wherever it reverses (turn > 90°), keep the
+	# run with the highest point (the flat bridge top), then rebuild that run's ramp heights from its
+	# own ends: no fold, no spike, a complete ramp from the ground to the deck.
+	var runs: Array = []
+	var cur: Array = []
+	for i in raw.size():
+		var b: Vector3 = raw[i]
+		if cur.size() >= 2:
+			var a: Vector3 = cur[cur.size() - 1]
+			var c: Vector3 = cur[cur.size() - 2]
+			var d0 := Vector2(a.x - c.x, a.z - c.z)
+			var d1 := Vector2(b.x - a.x, b.z - a.z)
+			if d0.length_squared() > 1e-6 and d1.length_squared() > 1e-6 and d0.normalized().dot(d1.normalized()) < 0.0:
+				runs.append(cur)
+				cur = []
+		cur.append(b)
+	if not cur.is_empty():
+		runs.append(cur)
+	var pts: Array = []
+	var best := -INF
+	for r: Array in runs:
+		if r.size() < 2:
+			continue
+		var top := -INF
+		var length := 0.0
+		for i in r.size():
+			var p: Vector3 = r[i]
+			top = maxf(top, p.y)
+			if i > 0:
+				var q0: Vector3 = r[i - 1]
+				length += Vector2(p.x - q0.x, p.z - q0.z).length()
+		var score := top * 10000.0 + length
+		if score > best:
+			best = score
+			pts = r.duplicate()
 	var n := pts.size()
 	if n < 2:
 		return {"hw": hw, "pts": pts, "side": []}
+	# only a folded deck gets new heights: the kept run's ramp grows from its cut end at the 8% slope over
+	# the run (steeper if the run is shorter than h/0.08, so it always lands on the ground and reaches
+	# the flat top at its joined end). Unfolded decks keep build_map's own heights untouched.
+	if runs.size() > 1:
+		var h := -INF
+		for p: Vector3 in pts:
+			h = maxf(h, p.y)
+		var joined0: bool = (pts[0] as Vector3).y >= h - 0.02
+		var joined1: bool = (pts[n - 1] as Vector3).y >= h - 0.02
+		var arc: Array = [0.0]
+		for i in range(1, n):
+			var pa: Vector3 = pts[i - 1]
+			var pb: Vector3 = pts[i]
+			arc.append(float(arc[i - 1]) + Vector2(pb.x - pa.x, pb.z - pa.z).length())
+		var tot: float = arc[n - 1]
+		var ramp0 := minf(tot, h / DECK_SLOPE) if not joined0 else 0.0
+		var ramp1 := minf(tot, h / DECK_SLOPE) if not joined1 else 0.0
+		var fixed: Array = []
+		for i in n:
+			var p: Vector3 = pts[i]
+			var y := h
+			if ramp0 > 0.001:
+				y = minf(y, h * float(arc[i]) / ramp0)
+			if ramp1 > 0.001:
+				y = minf(y, h * (tot - float(arc[i])) / ramp1)
+			fixed.append(Vector3(p.x, y, p.z))
+		pts = fixed
 	var seg: Array = []
 	for i in n - 1:
 		var a: Vector3 = pts[i]
@@ -1134,7 +1201,7 @@ static func _deck_path(dk: Array) -> Dictionary:
 				out.append(seg[i])
 			else:
 				s = s.normalized()
-				out.append(s / maxf(s.dot(seg[i]), 0.5))
+				out.append(s / maxf(s.dot(seg[i]), DECK_MITER))
 	return {"hw": hw, "pts": pts, "side": out}
 
 ## 12-30 (owner's screenshot: giant bridge piers in the middle of a driving lane): the ground roads of a
@@ -1313,6 +1380,20 @@ static func _decks(j: Dictionary) -> void:
 			var u1 := (2.0 * hw) / 4.0
 			_deck_top_quad(top_st, top_l[i], top_r[i], top_r[i + 1], top_l[i + 1], Vector2(0.0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(0.0, v1))
 			deck_top_segs += 1
+			# 12-31: crisp white road edge lines 0.3 m inside each parapet (same mesh as the deck slab:
+			# no extra draw call, 1.2 cm above the asphalt so it never z-fights)
+			var ty1: float = (pts[i + 1] as Vector3).y + DECK_TOP_LIFT + 0.012
+			var tyi: float = (pts[i] as Vector3).y + DECK_TOP_LIFT + 0.012
+			for sgn2: float in [1.0, -1.0]:
+				var ea: Vector3 = pts[i] + sides[i] * sgn2 * (hw - 0.36)
+				var eb: Vector3 = pts[i] + sides[i] * sgn2 * (hw - 0.22)
+				var ec: Vector3 = pts[i + 1] + sides[i + 1] * sgn2 * (hw - 0.22)
+				var ed: Vector3 = pts[i + 1] + sides[i + 1] * sgn2 * (hw - 0.36)
+				ea.y = tyi
+				eb.y = tyi
+				ec.y = ty1
+				ed.y = ty1
+				MeshKit.quad(st, ea, eb, ec, ed, Vector3.UP, DECK_LINE_COL)
 			MeshKit.quad(st, bot_l[i], bot_r[i], bot_r[i + 1], bot_l[i + 1], Vector3.DOWN, DECK_CONC)
 			for k: float in [1.0, -1.0]:
 				var ti: Vector3 = top_l[i] if k > 0.0 else top_r[i]
@@ -1512,10 +1593,13 @@ static func _deck_add(file: String, cells: Dictionary) -> void:
 static func _deck_cells(decks: Array) -> Dictionary:
 	var cells := {}
 	for dk in decks:
-		var hw := float(dk[1]) * 0.5
-		var p: Array = dk[2]
-		for i in range(1, p.size() / 3):
-			var seg := PackedFloat32Array([p[i * 3 - 3], p[i * 3 - 2], p[i * 3 - 1], p[i * 3], p[i * 3 + 1], p[i * 3 + 2], hw])
+		var path := _deck_path(dk)   # the same fold-free, ramp-corrected path the mesh uses
+		var hw: float = path["hw"]
+		var p: Array = path["pts"]
+		for i in range(1, p.size()):
+			var a: Vector3 = p[i - 1]
+			var b: Vector3 = p[i]
+			var seg := PackedFloat32Array([a.x, a.y, a.z, b.x, b.y, b.z, hw])
 			for gx in range(floori((minf(seg[0], seg[3]) - hw) / DECK_CELL), floori((maxf(seg[0], seg[3]) + hw) / DECK_CELL) + 1):
 				for gz in range(floori((minf(seg[2], seg[5]) - hw) / DECK_CELL), floori((maxf(seg[2], seg[5]) + hw) / DECK_CELL) + 1):
 					var k := Vector2i(gx, gz)

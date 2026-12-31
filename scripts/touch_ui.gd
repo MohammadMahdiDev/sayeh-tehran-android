@@ -259,7 +259,7 @@ func _ready() -> void:
 	_add_button("jump", "پرش", Vector2(-330, -115), 92)   # owner 12-30: the runner button is the jump
 	_add_button("sprint", "دویدن", Vector2(-120, -130), 130)   # owner's layout: the big button under the thumb
 	_add_button("double_tip", "دو برابر\nانعام", Vector2(-150, -430), 96)   # H10 (b): only while Store is on
-	_add_button("tskip", "رد\nآموزش", Vector2(110, -400), 84, true)   # H9: skip the practical tutorial
+	_add_button("tskip", "رد\nآموزش", Vector2(110, -240), 84, true)   # H9: skip the tutorial; 12-31: below the minimap distance pill (was -400, on the bezel)
 	buttons["tskip"].visible = false
 	buttons["double_tip"].visible = false
 	for id in DRIVE:

@@ -1941,12 +1941,65 @@ func _guardrail_test() -> String:
 					col_faces += (csh.shape as ConcavePolygonShape3D).get_faces().size() / 3
 	var ground_ok: bool = tiles_n > 0 and low < 0.05 and low > -0.15 and high < 0.95 and high > 0.6
 	var col_ok: bool = tiles_n > 0 and col_tiles == tiles_n and col_faces >= Streamer.guardrail_segs and Streamer.guardrail_col_tris > 0
-	var ok: bool = plan_ok and lane_clear > 0.5 and one_surf and no_shadow and ground_ok and col_ok \
+	# 12-31 (owner: the car stuck dead on the guardrail): a car driven into a guardrail body gets a
+	# small outward bounce, keeps rolling (no dead stop), the pooled spark burst and the light tick
+	var rail_hit_ok := false
+	var rail_info := ""
+	var rb := StaticBody3D.new()
+	rb.name = "GuardrailBodies"
+	rb.collision_layer = 1
+	rb.collision_mask = 0
+	var rcs := CollisionShape3D.new()
+	var rshape := ConcavePolygonShape3D.new()
+	rshape.backface_collision = true
+	var wallx := 5090.0
+	rshape.set_faces(PackedVector3Array([Vector3(wallx, 0.0, 5060.0), Vector3(wallx, 0.0, 5100.0), Vector3(wallx, 0.85, 5100.0), Vector3(wallx, 0.0, 5060.0), Vector3(wallx, 0.85, 5100.0), Vector3(wallx, 0.85, 5060.0)]))
+	rcs.shape = rshape
+	rb.add_child(rcs)
+	add_child(rb)
+	var rc := Car.new()
+	add_child(rc)
+	rc.setup("pride", Color(0.8, 0.2, 0.2), false)
+	rc.global_transform = Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(wallx - 3.2, 0.0, 5080.0))
+	rc.mode = Car.Mode.PARKED
+	rc.speed = 9.0
+	rc.collision_mask = 1 | 2 | City.LAYER_KERB
+	var hit_frame := -1
+	var made0: int = CarFx.created
+	var pool_at_hit := -1
+	var act_at_hit := false
+	for i in 90:
+		Car.focus = rc.global_position   # main.gd rewrites focus from the camera every frame; keep the burst near
+		rc.drive(1.0 if hit_frame < 0 else 0.0, 0.0, 1.0 / 60.0)
+		await get_tree().physics_frame
+		if rc.rail_hits > 0:
+			hit_frame = i
+			pool_at_hit = (CarFx._pool.get("spark", []) as Array).size()
+			for s in (CarFx._pool.get("spark", []) as Array):
+				if is_instance_valid(s) and (s as CarFx.SparkBurst).active:
+					act_at_hit = true
+			break
+	var pre_x := rc.global_position.x
+	for i in 25:
+		rc.drive(0.0, 0.0, 1.0 / 60.0)
+		await get_tree().physics_frame
+	var back: float = rc.global_position.x - pre_x   # negative = bounced back away from the rail
+	var sp_act := false
+	for s in (CarFx._pool.get("spark", []) as Array):
+		if is_instance_valid(s) and (s as CarFx.SparkBurst).active:
+			sp_act = true
+	rail_hit_ok = hit_frame >= 0 and rc.rail_hits >= 1 and rc.rail_knock > 0.3 and back < -0.05 and (sp_act or act_at_hit) and rc.speed > -1.5
+	rail_info = "railhit=%d rail_n=%d knock=%.2f back=%.2f sparks=%s/%s pool=%d made=%d speed=%.1f" % [hit_frame, rc.rail_hits, rc.rail_knock, back, str(act_at_hit), str(sp_act), pool_at_hit, CarFx.created - made0, rc.speed]
+	remove_child(rc)
+	rc.queue_free()
+	remove_child(rb)
+	rb.free()
+	var ok: bool = plan_ok and lane_clear > 0.5 and one_surf and no_shadow and ground_ok and col_ok and rail_hit_ok \
 		and Streamer.guardrail_segs > 0 and tris > 0 and tris <= Streamer.guardrail_tris
-	print("SMOKE GUARDRAIL tiles=%d segs=%d posts=%d tris=%d mesh_tris=%d y=[%.2f..%.2f] lane_clear=%.2f one_surface=%s col_tiles=%d col_tris=%d ok=%s" % [
-		tiles_n, Streamer.guardrail_segs, Streamer.guardrail_posts, Streamer.guardrail_tris, tris, low, high, lane_clear, one_surf, col_tiles, col_faces, ok])
+	print("SMOKE GUARDRAIL tiles=%d segs=%d posts=%d tris=%d mesh_tris=%d y=[%.2f..%.2f] lane_clear=%.2f one_surface=%s col_tiles=%d col_tris=%d %s ok=%s" % [
+		tiles_n, Streamer.guardrail_segs, Streamer.guardrail_posts, Streamer.guardrail_tris, tris, low, high, lane_clear, one_surf, col_tiles, col_faces, rail_info, ok])
 	if not ok:
-		return "guardrail: plan=%s clear=%.2f tiles=%d one_surf=%s ground=%s y=[%.2f..%.2f] col_tiles=%d col_tris=%d segs=%d" % [plan_ok, lane_clear, tiles_n, one_surf, ground_ok, low, high, col_tiles, col_faces, Streamer.guardrail_segs]
+		return "guardrail: plan=%s clear=%.2f tiles=%d one_surf=%s ground=%s y=[%.2f..%.2f] col_tiles=%d col_tris=%d segs=%d %s" % [plan_ok, lane_clear, tiles_n, one_surf, ground_ok, low, high, col_tiles, col_faces, Streamer.guardrail_segs, rail_info]
 	return ""
 
 ## 12-30: white tyres (owner's screenshot: the yellow Xantia taxi had solid white tyres). Every car
@@ -2079,11 +2132,117 @@ func _tyre_test() -> String:
 				if lum > 0.46 or dim.x > 1024 or dim.y > 1024:
 					bad.append("%s:%s %.2f %dx%d" % [fn, mn, lum, dim.x, dim.y])
 			f.close()
-	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35 and pride_ring < 0.2 and wx_ok
-	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f pride_ring=%.2f big_images=%d bad=%d xantia_glass_rb=%.2f alpha=%s glass_ok=%s ok=%s" % [
-		files, mats, worst_name, worst, x_w, x_h, xantia_worst, pride_ring, big.size(), bad.size(), wx_rb, wx_alpha, str(wx_ok), str(ok)])
+	# 12-31 (owner: «سایز تایر زانتیا خیلی کوچیکه»): the built Xantia's wheels are sedan-sized (world
+	# radius 0.30 m, was 0.23 m) and all four tyre bottoms rest on the ground (y = 0, within 1 cm)
+	var xv_r := 0.0
+	var xv_bot := 9.0
+	var xv_n := 0
+	var xv: Node3D = CarModels.build("xantia", Color(0.8, 0.8, 0.8))
+	for w: Dictionary in xv.get_meta("spin"):
+		var nd: Node3D = w["node"]
+		var xf: Transform3D = CarModels._rel_xform(nd, xv)
+		var wb := AABB()
+		var wfirst := true
+		var ms: Array = []
+		CarModels._meshes(nd, ms)
+		for mi: MeshInstance3D in ms:
+			var b: AABB = xf * mi.get_aabb()
+			wb = b if wfirst else wb.merge(b)
+			wfirst = false
+		if not wfirst:
+			xv_n += 1
+			xv_r = maxf(xv_r, maxf(wb.size.y, wb.size.z) * 0.5)
+			xv_bot = minf(xv_bot, wb.position.y)
+	xv.free()
+	var xv_ok: bool = xv_n == 4 and xv_r >= 0.27 and xv_r <= 0.34 and absf(xv_bot) <= 0.012
+	var ok: bool = files > 0 and mats > 0 and bad.is_empty() and big.is_empty() and x_w > 0 and x_w <= 512 and x_h <= 512 and xantia_worst < 0.35 and pride_ring < 0.2 and wx_ok and xv_ok
+	print("SMOKE TIRE files=%d wheel_mats=%d worst=%s avg=%.2f xantia_wheel=%dx%d avg=%.2f pride_ring=%.2f big_images=%d bad=%d xantia_glass_rb=%.2f alpha=%s glass_ok=%s xantia_r=%.3f bottom=%.3f xantia_ok=%s ok=%s" % [
+		files, mats, worst_name, worst, x_w, x_h, xantia_worst, pride_ring, big.size(), bad.size(), wx_rb, wx_alpha, str(wx_ok), xv_r, xv_bot, str(xv_ok), str(ok)])
 	if not ok:
-		return "tyres: bad=%s big=%s xantia=%dx%d %.2f glass_rb=%.2f alpha=%s glass_ok=%s" % [str(bad), str(big), x_w, x_h, xantia_worst, wx_rb, wx_alpha, str(wx_ok)]
+		return "tyres: bad=%s big=%s xantia=%dx%d %.2f glass_rb=%.2f alpha=%s glass_ok=%s xantia_r=%.3f bottom=%.3f wheels=%d" % [str(bad), str(big), x_w, x_h, xantia_worst, wx_rb, wx_alpha, str(wx_ok), xv_r, xv_bot, xv_n]
+	return ""
+
+## 12-31 (owner: «پلاک هم ندارن خیلی ماشین‌ها»): every car gets a fictional procedural plate on its
+## front and rear bumper (CarPlate atlas: 12 white regular cells + 4 yellow taxi cells, one shared
+## texture and material), placed flush on the body shell at both ends, stable per car instance.
+func _plates_test() -> String:
+	CarPlate.image()
+	var reg_ok := false
+	var taxi_ok := false
+	var cells := {}
+	for k in 8:
+		cells[CarPlate.cell_for(700001 + k * 37, false)] = true
+	var varied: bool = cells.size() >= 4
+	var ok_cars := 0
+	var bad: Array = []
+	var mat: StandardMaterial3D = CarPlate.material()
+	for mdl: String in ["samand", "xantia", "tondar"]:
+		var c := Car.new()
+		add_child(c)
+		c.setup(mdl, Color(0.85, 0.85, 0.85), false)
+		c.global_transform = Transform3D(Basis(), Vector3(5000.0, 0.0, 5000.0))
+		c.mode = Car.Mode.PARKED
+		var mi := c.visual.get_node_or_null("Plates") as MeshInstance3D
+		var good := mi != null and mi.mesh != null and mi.mesh.get_surface_count() == 1 and mi.mesh.surface_get_material(0) == mat \
+			and mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and c.visual.has_meta("plate")
+		if good:
+			var a := mi.mesh.surface_get_arrays(0)
+			var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var uvs: PackedVector2Array = a[Mesh.ARRAY_TEX_UV]
+			var fz := 9.0
+			var bz := -9.0
+			var xmax := 0.0
+			var ymin := 9.0
+			var ymax := -9.0
+			for i in vs.size():
+				fz = minf(fz, vs[i].z)
+				bz = maxf(bz, vs[i].z)
+				xmax = maxf(xmax, absf(vs[i].x))
+				ymin = minf(ymin, vs[i].y)
+				ymax = maxf(ymax, vs[i].y)
+			var cell := int(c.visual.get_meta("plate"))
+			var r: Rect2 = CarPlate.uv_rect(cell)
+			var uv_in := true
+			for u in uvs:
+				if u.x < r.position.x - 1e-4 or u.x > r.end.x + 1e-4 or u.y < r.position.y - 1e-4 or u.y > r.end.y + 1e-4:
+					uv_in = false
+			good = good and vs.size() == 12 and uv_in and fz < -c.half_l + 0.35 and bz > c.half_l - 0.35 \
+				and xmax <= CarPlate.PLATE_W * 0.5 + 0.001 and ymin >= 0.15 and ymax <= 0.75 and (ymax - ymin) > CarPlate.PLATE_H - 0.001 \
+				and CarPlate.cell_for(c.get_instance_id(), false) == cell
+		if good:
+			ok_cars += 1
+		else:
+			bad.append(mdl)
+		remove_child(c)
+		c.queue_free()
+	# a taxi gets a yellow cell (>= TAXI_FIRST): the atlas pixel in that cell is yellow, a regular one white
+	var tc := Car.new()
+	add_child(tc)
+	tc.setup("pride", Color(0.9, 0.8, 0.1), true)
+	tc.global_transform = Transform3D(Basis(), Vector3(5010.0, 0.0, 5000.0))
+	tc.mode = Car.Mode.PARKED
+	var tmi := tc.visual.get_node_or_null("Plates") as MeshInstance3D
+	var tcell := int(tc.visual.get_meta("plate")) if tc.visual.has_meta("plate") else -1
+	var img: Image = CarPlate.image()
+	var cw: int = int(CarPlate.CELL_W)
+	var chh: int = int(CarPlate.CELL_H)
+	var gap: int = int(CarPlate.GAP)
+	if tcell >= 0:
+		var tcol := tcell % CarPlate.COLS
+		var trow := tcell / CarPlate.COLS
+		var tp := img.get_pixel(tcol * (cw + gap) + cw - 12, trow * (chh + gap) + 9)
+		taxi_ok = tcell >= CarPlate.TAXI_FIRST and tp.r > 0.75 and tp.g > 0.55 and tp.b < 0.35
+	var rcol := 0
+	var rrow := 0
+	var rp := img.get_pixel(rcol * (cw + gap) + cw - 12, rrow * (chh + gap) + 9)
+	reg_ok = rp.r > 0.75 and rp.g > 0.75 and rp.b > 0.65
+	var taxi_good: bool = tmi != null and tmi.mesh != null and tmi.mesh.get_surface_count() == 1
+	remove_child(tc)
+	tc.queue_free()
+	var ok: bool = ok_cars == 3 and taxi_ok and reg_ok and taxi_good and varied and bad.is_empty() and mat.albedo_texture != null
+	print("SMOKE PLATES cars=%d/3 taxi=%s regular_white=%s varied=%d cells mat=%s bad=%s ok=%s" % [ok_cars, str(taxi_ok), str(reg_ok), cells.size(), str(mat != null and mat.albedo_texture != null), str(bad), str(ok)])
+	if not ok:
+		return "plates: cars=%d/%d taxi=%s reg=%s varied=%s bad=%s" % [ok_cars, 3, str(taxi_ok), str(reg_ok), str(varied), str(bad)]
 	return ""
 
 ## 12-31 (owner's screenshot of میدان انقلاب: «میدان‌ها اکثراً فقط دایرهٔ خالی هستن»): every named
@@ -2159,7 +2318,7 @@ func _road_detail_test() -> String:
 	var rd_err := _road_divider_test()
 	if rd_err != "":
 		return rd_err
-	var gr_err := _guardrail_test()
+	var gr_err: String = await _guardrail_test()
 	if gr_err != "":
 		return gr_err
 	print("SMOKE DECKS built=%d top=%.1f m tunnel_signs=%d walls=%d piers=%d moved=%d skipped=%d on_road=%d top_segs=%d (roads stage 4a/4d/4f, info)" % [Streamer.decks_built, Streamer.deck_top, Streamer.tunnel_signs_built, Streamer.deck_walls_built, Streamer.piers_built, Streamer.piers_moved, Streamer.piers_skipped, Streamer.piers_on_road, Streamer.deck_top_segs])
@@ -2494,9 +2653,11 @@ func _smoke() -> void:
 		if eco_err == "":
 			eco_err = _ao_test()   # E3
 		if eco_err == "":
-			eco_err = _road_detail_test()   # E4
+			eco_err = await _road_detail_test()   # E4
 		if eco_err == "":
-			eco_err = _tyre_test()   # 12-30: white tyres / huge car pictures
+			eco_err = _tyre_test()   # 12-30: white tyres / huge car pictures; 12-31: Xantia wheel size
+		if eco_err == "":
+			eco_err = _plates_test()   # 12-31: front and rear plates on every car
 		if eco_err == "":
 			eco_err = _squares_test()   # 12-31: roundabout islands / Enghelab dome
 		if eco_err == "":
@@ -3500,6 +3661,8 @@ func _roads_1230_test() -> String:
 	var nrm_ok := false
 	var wind_ok := false
 	var top_tris := 0
+	var uv_metric_ok := true
+	var tri_ok := true
 	if top != null and top.mesh != null and top.mesh.get_surface_count() == 1:
 		mat_ok = top.mesh.surface_get_material(0) == Streamer._road_mat and Streamer._road_mat is ShaderMaterial \
 			and (Streamer._road_mat as ShaderMaterial).shader != null and (Streamer._road_mat as ShaderMaterial).shader.resource_path.ends_with("ground.gdshader")
@@ -3528,6 +3691,31 @@ func _roads_1230_test() -> String:
 					wind_ok = false
 					break
 				top_tris += 1
+			# 12-31 (owner: «سطحش خیلی اعوجاج داره»): world-metre UVs on every axis-aligned edge
+			# (1 uv = 4 m), flat triangles (geometric normal vertical), no degenerate sliver quads
+			for i in range(0, vs.size() - 2, 3):
+				var cr := (vs[i + 1] - vs[i]).cross(vs[i + 2] - vs[i])
+				if cr.length() * 0.5 < 0.02 or absf(cr.normalized().y) < 0.98:
+					tri_ok = false
+				var ea: Array = [uvs[i], uvs[i + 1], (vs[i + 1] - vs[i]).length()]
+				var eb: Array = [uvs[i + 1], uvs[i + 2], (vs[i + 2] - vs[i + 1]).length()]
+				var ec: Array = [uvs[i], uvs[i + 2], (vs[i + 2] - vs[i]).length()]
+				for e: Array in [ea, eb, ec]:
+					var uu0: Vector2 = e[0]
+					var uu1: Vector2 = e[1]
+					var dl: float = e[2]
+					var du := absf(uu0.x - uu1.x)
+					var dv := absf(uu0.y - uu1.y)
+					if dl < 0.01:
+						continue
+					if du < 1e-4 and dv < 1e-4:
+						uv_metric_ok = false
+					elif du < 1e-4:
+						if absf(dv * 4.0 - dl) > 0.02 * dl:
+							uv_metric_ok = false
+					elif dv < 1e-4:
+						if absf(du * 4.0 - dl) > 0.02 * dl:
+							uv_metric_ok = false
 	# underside of the deck slab (Decks mesh): every DOWN-facing (normal -Y) triangle must be wound the
 	# same way (its geometric cross then points UP, +Y), so the slab is seen solid from below too
 	var under_tris := 0
@@ -3543,8 +3731,30 @@ func _roads_1230_test() -> String:
 					under_tris += 1
 					if (dv[i + 1] - dv[i]).cross(dv[i + 2] - dv[i]).y <= 0.000001:
 						under_ok = false
-	var deck_top_ok: bool = top != null and mat_ok and nrm_ok and uv_ok and wind_ok and top_tris >= 2 and under_tris >= 1 and under_ok and (Streamer.deck_top_segs - ts0) >= 2
-	print("SMOKE DECKASPHALT mesh=%s mat=%s normals_up=%s wind_up=%s tris=%d uv=%s under_tris=%d under_ok=%s ok=%s" % [top != null, mat_ok, nrm_ok, wind_ok, top_tris, uv_ok, under_tris, under_ok, deck_top_ok])
+	var deck_top_ok: bool = top != null and mat_ok and nrm_ok and uv_ok and wind_ok and top_tris >= 2 and under_tris >= 1 and under_ok and (Streamer.deck_top_segs - ts0) >= 2 and uv_metric_ok and tri_ok
+	print("SMOKE DECKASPHALT mesh=%s mat=%s normals_up=%s wind_up=%s tris=%d uv=%s uvm=%s flat=%s under_tris=%d under_ok=%s ok=%s" % [top != null, mat_ok, nrm_ok, wind_ok, top_tris, uv_ok, uv_metric_ok, tri_ok, under_tris, under_ok, deck_top_ok])
+	# 12-31 (owner: «سطحش خیلی اعوجاج داره»): a folded deck (a ramp that doubles back > 90°, 36 of 265
+	# decks) is cut at the U-turn, keeps its flat top, rebuilds a ramp to the ground and has no segment
+	# turning back and no over-stretched miter
+	var fdp := Streamer._deck_path([0, 8.0, [0.0, 0.0, 0.0, 10.0, 0.8, 0.0, 20.0, 1.6, 0.0, 10.0, 2.4, 0.0, 0.0, 3.2, 0.0, -10.0, 6.0, 0.0, -25.0, 6.0, 0.0]])
+	var fpts: Array = fdp["pts"]
+	var fside: Array = fdp["side"]
+	var f_rev := false
+	for i in range(1, fpts.size() - 1):
+		var fa: Vector3 = fpts[i - 1]
+		var fb: Vector3 = fpts[i]
+		var fc: Vector3 = fpts[i + 1]
+		if Vector2(fb.x - fa.x, fb.z - fa.z).normalized().dot(Vector2(fc.x - fb.x, fc.z - fb.z).normalized()) < 0.0:
+			f_rev = true
+	var f_mit := true
+	for v: Vector3 in fside:
+		if v.length() > 1.34:
+			f_mit = false
+	var fold_ok: bool = not f_rev and f_mit and fpts.size() == 4 and absf((fpts[0] as Vector3).y) < 0.001 \
+		and absf((fpts[fpts.size() - 1] as Vector3).y - 6.0) < 0.001
+	print("SMOKE DECKFOLD pts=%d rev=%s miter=%s y0=%.2f y1=%.2f ok=%s" % [fpts.size(), str(f_rev), str(f_mit), (fpts[0] as Vector3).y, (fpts[fpts.size() - 1] as Vector3).y, fold_ok])
+	if not fold_ok:
+		return "deck fold"
 	var pier_ok: bool = Streamer.piers_on_road == 0 and (Streamer.piers_moved - pm0) >= 1 and (Streamer.piers_built - pb0) >= 2
 	print("SMOKE PIERCLEAR built=%d moved=%d skipped=%d on_road=%d ok=%s" % [Streamer.piers_built - pb0, Streamer.piers_moved - pm0, Streamer.piers_skipped - ps0, Streamer.piers_on_road, pier_ok])
 	# ---- 4) dead car on the synthetic deck: the player can get out onto the deck top

@@ -21,7 +21,7 @@ const MODELS := {
 	# (tools/car2_glb.py: logos off, wheels split and named wheel_*, real length) into assets/cars_v2.
 	# Street traffic, parked rows and rideable; speeds in the Iranian cars' range.
 	"tondar": {"top_kmh": 190, "fa": "تندر ۹۰", "speed": 1.05, "accel": 1.0, "len": 4.40, "wid": 1.74, "wheel_r": 0.32, "file": "logan", "front_pos_z": true, "paint": [], "pitch": 1.0},
-	"xantia": {"top_kmh": 200, "fa": "زانتیا", "speed": 1.06, "accel": 1.05, "len": 4.44, "wid": 1.76, "wheel_r": 0.23, "file": "xantia", "front_pos_z": true, "paint": ["mflanc_paint"], "pitch": 1.02},
+	"xantia": {"top_kmh": 200, "fa": "زانتیا", "speed": 1.06, "accel": 1.05, "len": 4.44, "wid": 1.76, "wheel_r": 0.30, "file": "xantia", "front_pos_z": true, "paint": ["mflanc_paint"], "pitch": 1.02},
 	"zamyad": {"top_kmh": 90, "fa": "زامیاد", "speed": 0.90, "accel": 0.80, "len": 4.70, "wid": 1.70, "wheel_r": 0.35, "file": "zamyad", "front_pos_z": false, "paint": ["Mat_Zamyad_Blue"], "pitch": 0.9},
 	"206": {"top_kmh": 180, "fa": "پژو ۲۰۶", "speed": 1.0, "accel": 1.0, "len": 3.83, "wid": 1.65, "wheel_r": 0.30, "file": "p206", "front_pos_z": true, "paint": [], "pitch": 1.0},
 	"206sd": {"top_kmh": 180, "fa": "پژو ۲۰۶ صندوق‌دار", "speed": 1.02, "accel": 1.0, "len": 4.19, "wid": 1.65, "wheel_r": 0.30, "file": "p206sd", "front_pos_z": true, "paint": [], "pitch": 1.0},
@@ -917,6 +917,8 @@ static func _rel_xform(n: Node3D, root: Node3D) -> Transform3D:
 	return t
 
 ## Returns a Node3D holding the car model. Front is -Z, wheels on y = 0.
+const XANTIA_TYRE_R := 0.30   # world radius of the Xantia's grown wheels (other sedans: 0.30-0.32)
+
 ## The models carry their own wheels, so no Wheel nodes are returned.
 static func build(model: String, paint: Color, taxi := false) -> Node3D:
 	if BIKES.has(model):
@@ -996,6 +998,24 @@ static func build(model: String, paint: Color, taxi := false) -> Node3D:
 	var height := aabb.size.y * k + lift
 	if not m.get("no_wheels", false):
 		_find_wheels(inst, spin)   # Phase 10cj: no_wheels models keep wheels (or wheel parts) in the body
+	if model == "xantia":
+		# 12-31 (owner: «سایز تایر زانتیا خیلی کوچیکه»): the model's tyres are 0.44 m across on a 4.23 m
+		# body (world radius 0.23 m, a hatchback's, and the fronts sat 4 cm in the air). Grow each
+		# wheel about its centre to a sedan's 0.30 m radius (world), keep the tyre width (so the trim
+		# at the rear arch stays clear) and put every tyre bottom on the model's floor line
+		# (aabb.position.y, where the rear tyres already were) so all four rest flat on the ground.
+		var tgt := XANTIA_TYRE_R / k
+		for w: Dictionary in spin:
+			var g: Node3D = w["node"]
+			var r0: float = maxf(float(w.get("radius", 0.0)), 0.001)
+			var s := tgt / r0
+			var ctr: Vector3 = w["centre"]
+			var sc := Vector3(1.0, s, s) if w["axis"] == Vector3.RIGHT else (Vector3(s, 1.0, s) if w["axis"] == Vector3.UP else Vector3(s, s, 1.0))
+			g.scale = g.scale * sc
+			g.position.y = aabb.position.y + sc.y * (r0 - ctr.y)
+			w["base"] = g.transform
+			w["radius"] = r0 * s
+			w["scaled"] = true
 	# Front wheels (root-space z < 0) also steer, about the car's up axis expressed in the wheel's frame.
 	for w: Dictionary in spin:
 		var g: Node3D = w["node"]
@@ -1495,4 +1515,4 @@ static func _add_wheel(group: Node3D, out: Array, may_split: bool) -> void:
 		axis = Vector3.UP
 	elif wb.size.z < wb.size.x and wb.size.z < wb.size.y:
 		axis = Vector3.BACK
-	out.append({"node": group, "base": group.transform, "axis": axis, "centre": wb.get_center()})
+	out.append({"node": group, "base": group.transform, "axis": axis, "centre": wb.get_center(), "radius": dims[2] * 0.5})
