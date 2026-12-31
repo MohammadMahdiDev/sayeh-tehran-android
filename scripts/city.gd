@@ -115,6 +115,7 @@ static var overpass_tris := 0
 ## is 5.5 m up, stairs and piers sit on the sidewalk). `overpass_probes` are [point, expected top y]
 ## pairs for the smoke test's downward rays.
 static var overpass_col_tris := 0
+static var ring_lamp_instances := 0   # smoke: ring lamps (one MultiMesh, ~260 tris each since 12-31)
 static var overpass_probes: Array = []
 const OVERPASS_DEGS := [2.0, 95.0, 181.0, 289.0]
 const OVERPASS_SPOTS := [[2.0, 51.0], [95.0, 51.0], [181.0, 51.0], [289.0, 51.0], [2.0, 95.0], [289.0, 95.0]]
@@ -768,12 +769,9 @@ static func _trees(root: Node3D) -> void:
 		crowns.add_child(cc)
 
 static func _lamps(root: Node3D) -> void:
-	# Poly Haven street_lamp_01 (CC0), one every ~10 degrees along the outer kerb.
-	# Drawn as MultiMeshes (one per lamp mesh) instead of 80+ separate scenes: far fewer draw calls.
-	var scene: PackedScene = load("res://assets/models/street_lamp_01/street_lamp_01.gltf")
-	var proto := scene.instantiate() as Node3D
-	var parts: Array = []
-	_collect_meshes(proto, Transform3D.IDENTITY, parts)
+	# Street lamp along the ring (the owner's Poly Haven street_lamp_01 silhouette, 12-31: rebuilt as a
+	# ~350-triangle mesh in StreetLamp — the imported model was 30,610 triangles per lamp, 2.3 M at
+	# the square alone, see StreetLamp). One MultiMesh, one draw, no shadow, vertex colours.
 	var xs: Array[Transform3D] = []
 	var n := 44
 	for row in [-1.5, Geo.ROAD_W + Geo.WALK_W - 1.2]:
@@ -786,18 +784,19 @@ static func _lamps(root: Node3D) -> void:
 				continue
 			var inward := -Vector3(p.x, 0, p.z).normalized()
 			xs.append(Transform3D(Basis.looking_at(inward, Vector3.UP).scaled(Vector3.ONE * 1.25), p + Vector3(0, 0.15, 0)))
-	for part in parts:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = part[0]
-		mm.instance_count = xs.size()
-		for k in xs.size():
-			mm.set_instance_transform(k, xs[k] * (part[1] as Transform3D))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "Lamps"
-		mmi.multimesh = mm
-		root.add_child(mmi)
-	proto.free()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = StreetLamp.shared_mesh()
+	mm.instance_count = xs.size()
+	for k in xs.size():
+		mm.set_instance_transform(k, xs[k])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Lamps"
+	mmi.multimesh = mm
+	mmi.material_override = StreetLamp.shared_mat()
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mmi)
+	ring_lamp_instances = xs.size()
 	# Solid poles (cars and people stop at them)
 	var poles := StaticBody3D.new()
 	poles.name = "LampPoles"

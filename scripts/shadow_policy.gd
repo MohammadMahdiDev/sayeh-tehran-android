@@ -10,7 +10,8 @@ const TREE_SHADOW_M := 30.0
 ## name parts (lower case) of small structures; matched on the mesh or any parent up to the world root
 const SMALL_KEYS := ["lamp", "pole", "kiosk", "stall", "sign", "fence", "rail", "bench", "board", "gantry",
 	"totem", "booth", "bollard", "barrier", "light", "flower", "planter", "playground"]
-## subtrees never touched (owner: do not touch the Enghelab and University models; towers keep their shadow)
+## subtrees never touched (owner: do not touch the Enghelab and University models; towers keep their shadow;
+## 12-31: the Azadi Tower itself is taken out of the sun's shadow pass in Landmarks.azadi_tower, not here)
 const KEEP_ROOTS := ["Place_univ_tehran", "Place_enghelab_sq", "Place_science_research", "AzadiTower", "MiladTower", "Alborz"]
 ## a mesh this small (largest side of one instance, metres) is a small structure whatever its name
 const SMALL_SIDE := 3.0

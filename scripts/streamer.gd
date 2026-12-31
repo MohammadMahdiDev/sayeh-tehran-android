@@ -1903,6 +1903,8 @@ func _names(j: Dictionary) -> void:
 ## sidewalk strip. Trees: full crowns to 60 m, one camera card to 220 m, trunks to 110 m, no shadows
 ## past the square; lamps to 150 m. v9.5: planned in one step, then built one 80 m cell a step.
 static var _fx := {}
+static var lamp_mat: Material   # one shared vertex-colour material for every lamp MultiMesh (StreetLamp)
+static var lamp_instances := 0  # smoke: streamed street lamps built since start (one per lamp instance)
 const TREE_STEP := 16.0
 const LAMP_EVERY := 3
 ## Street furniture meshes, made once (on the loading screen: Streamer._ready).
@@ -1916,11 +1918,11 @@ static func _init_fx() -> void:
 	_fx["near"] = City._tree_mesh()
 	_fx["far"] = City._impostor_mesh()
 	_fx["trunk"] = City._trunk_mesh()
-	var proto := (load("res://assets/models/street_lamp_01/street_lamp_01.gltf") as PackedScene).instantiate() as Node3D
-	var parts: Array = []
-	City._collect_meshes(proto, Transform3D.IDENTITY, parts)
-	_fx["lamp"] = parts
-	proto.free()
+	# 12-31 (owner: «لگ دور میدون ازادی»): street_lamp_01.gltf was 30,610 triangles per lamp and every
+	# tile holds 4-6 of them: ~23 M triangles within 250 m of the square. StreetLamp is the same lamp
+	# in ~350 triangles, one surface (one draw per cell instead of three).
+	_fx["lamp"] = [[StreetLamp.shared_mesh(), Transform3D.IDENTITY]]
+	lamp_mat = StreetLamp.shared_mat()
 	_fx["bench"] = _bench_mesh()
 	_fx["stop"] = _stop_mesh()
 	_fx["sign"] = _sign_mesh()
@@ -2282,6 +2284,7 @@ func _furniture_cell(j: Dictionary) -> bool:
 			mi.visibility_range_end_margin = 6.0
 			node.add_child(mi)
 	if not lamps.is_empty():
+		lamp_instances += lamps.size()
 		for part in _fx["lamp"]:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -2292,6 +2295,7 @@ func _furniture_cell(j: Dictionary) -> bool:
 			var mi := MultiMeshInstance3D.new()
 			mi.name = "Lamps"
 			mi.multimesh = mm
+			mi.material_override = lamp_mat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.visibility_range_end = 190.0
 			mi.visibility_range_end_margin = 6.0

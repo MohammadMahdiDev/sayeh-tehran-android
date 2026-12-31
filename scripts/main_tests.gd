@@ -3663,6 +3663,11 @@ func _smoke() -> void:
 		print("SMOKE FAIL: " + sh_err)
 		get_tree().quit(1)
 		return
+	var gs_err := await _ghost_shadow_test()   # 12-31: no ghost bridge shadow, light street lamps
+	if gs_err != "":
+		print("SMOKE FAIL: " + gs_err)
+		get_tree().quit(1)
+		return
 	var lamp_err := _roof_light_test()
 	if lamp_err != "":
 		print("SMOKE FAIL: " + lamp_err)
@@ -5356,6 +5361,112 @@ func _test_walker_life() -> String:
 		return "two walkers did not talk and walk on"
 	if not cross_ok:
 		return "walker did not wait and cross at the zebra"
+	return ""
+
+## 12-31 evening (owner: «سایه ی پلی ک وجود نداره» + «لگ دور میدون ازادی»):
+## (1) no road deck exists or casts a sun shadow while ROAD_DECKS = false, and the Azadi Tower is out
+## of the sun's shadow pass: its 45 m arch at the 14° due-west sun threw a 170 m x 18 m straight band
+## across the east ring road and Azadi Street that read as the shadow of a bridge that is not there;
+## (2) the geometry of the square: every ring and tile street lamp is the ~260-triangle StreetLamp
+## (the imported model was 30,610 triangles a lamp: 851 lamps, 26 M triangles within 250 m), and the
+## node / MultiMesh / triangle totals and the draw estimate at the spawn are printed for the report.
+static func _mesh_tris(g: GeometryInstance3D, cache: Dictionary) -> int:
+	var m: Mesh = null
+	var inst := 1
+	if g is MeshInstance3D:
+		m = (g as MeshInstance3D).mesh
+	elif g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh:
+		m = (g as MultiMeshInstance3D).multimesh.mesh
+		inst = (g as MultiMeshInstance3D).multimesh.instance_count
+	if m == null:
+		return 0
+	var id := m.get_instance_id()
+	if not cache.has(id):
+		cache[id] = int(m.get_faces().size() / 3)
+	return int(cache[id]) * inst
+
+func _ghost_shadow_test() -> String:
+	ShadowPolicy.flush()
+	await _wait(2)
+	var deck_casters := 0
+	var deck_names: Array = []
+	var tower_casters := 0
+	var tower_tris := 0
+	var tile_lamps := 0
+	var tile_lamps_ok := true
+	var cache := {}
+	for gi in find_children("*", "GeometryInstance3D", true, false):
+		var g := gi as GeometryInstance3D
+		if not g.is_visible_in_tree():
+			continue
+		var nm := String(g.name).to_lower()
+		var p := String(g.get_path())
+		if not p.contains("MetroViaduct") and (nm.begins_with("deck") or nm.contains("ramp") or nm.contains("parapet")):
+			if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				deck_casters += 1
+				if deck_names.size() < 4:
+					deck_names.append(p)
+		if p.contains("AzadiTower"):
+			tower_tris += _mesh_tris(g, cache)
+			if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				tower_casters += 1
+	# the ring lamps and every loaded tile's lamps: one light mesh, no shadow
+	var ring := get_node_or_null("Lamps") as MultiMeshInstance3D
+	var ring_ok: bool = ring != null and ring.multimesh != null and ring.multimesh.mesh == StreetLamp.shared_mesh() \
+		and ring.multimesh.instance_count == City.ring_lamp_instances and City.ring_lamp_instances > 0 \
+		and ring.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if streamer:
+		for f in streamer.tiles:
+			var t: Dictionary = streamer.tiles[f]
+			if t["state"] != "ready":
+				continue
+			var lm := (t["node"] as Node3D).get_node_or_null("Lamps") as MultiMeshInstance3D
+			if lm == null or lm.multimesh == null:
+				continue
+			tile_lamps += lm.multimesh.instance_count
+			if lm.multimesh.mesh != StreetLamp.shared_mesh() or lm.multimesh.mesh.get_surface_count() != 1 \
+					or lm.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				tile_lamps_ok = false
+	# the square at the spawn: node, MultiMesh and triangle totals within 250 m, and the draw estimate
+	player.global_position = START_POS
+	streamer.stream_now(START_POS)
+	await _wait(20)
+	var near_mesh := 0
+	var near_mm := 0
+	var near_tris := 0
+	var lamp_inst := 0
+	var lamp_tris := 0
+	var casters_near := 0
+	for gi in find_children("*", "GeometryInstance3D", true, false):
+		var g := gi as GeometryInstance3D
+		if not g.is_visible_in_tree() or g.global_position.distance_to(START_POS) > 250.0:
+			continue
+		if g is MultiMeshInstance3D:
+			near_mm += 1
+		else:
+			near_mesh += 1
+		var tr := _mesh_tris(g, cache)
+		near_tris += tr
+		if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			casters_near += 1
+		if String(g.name).to_lower() == "lamps" and g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh:
+			lamp_inst += (g as MultiMeshInstance3D).multimesh.instance_count
+			lamp_tris += tr
+	var de: Array = ShadowPolicy.draw_estimate(self, START_POS, _sun_ref.directional_shadow_max_distance)
+	var lamp_each: int = StreetLamp.tris
+	print("SMOKE GHOSTSHADOW road_decks=%s decks_built=%d deck_casters=%d tower_casters=%d tower_tris=%d tile_lamps=%d lamp_each=%d ring_lamps=%d near250(mesh=%d mm=%d tris=%d lamps=%d lamp_tris=%d casters=%d) draw_est=%d/%d ok=%s" % [
+		str(Streamer.ROAD_DECKS), Streamer.decks_built, deck_casters, tower_casters, tower_tris, tile_lamps, lamp_each,
+		City.ring_lamp_instances, near_mesh, near_mm, near_tris, lamp_inst, lamp_tris, casters_near, int(de[0]), int(de[1]), str(deck_casters == 0 and tower_casters == 0 and ring_ok and tile_lamps_ok)])
+	if Streamer.ROAD_DECKS or Streamer.decks_built != 0 or deck_casters != 0:
+		return "ghost shadow: deck casters %d %s built=%d" % [deck_casters, str(deck_names), Streamer.decks_built]
+	if tower_casters != 0 or tower_tris <= 0:
+		return "ghost shadow: Azadi Tower still casts (%d of %d tris)" % [tower_casters, tower_tris]
+	if not ring_ok or not tile_lamps_ok:
+		return "azadi lamps: ring_ok=%s tile_lamps_ok=%s tile_lamps=%d ring=%s" % [str(ring_ok), str(tile_lamps_ok), tile_lamps, str(ring)]
+	if lamp_each <= 0 or lamp_each > 500:
+		return "azadi lamps: StreetLamp is %d triangles" % lamp_each
+	if lamp_inst > 0 and lamp_tris > lamp_inst * 500 + 4000:
+		return "azadi lamps: %d triangles for %d lamp instances near the square" % [lamp_tris, lamp_inst]
 	return ""
 
 ## H1: the sun's shadow reaches 60 m on high in one orthogonal split, small structures cast no shadow,

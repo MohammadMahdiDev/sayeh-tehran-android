@@ -284,10 +284,19 @@ static func azadi_tower() -> Node3D:
 	MeshKit.box(st, Vector3(-36, 0, -46), Vector3(36, base * 0.5, 46), Color(0.90, 0.88, 0.84))
 	var pod := MeshKit.mesh_instance(st, MeshKit.tex_mat("muse_travertine", 3.0, 0.6))
 	pod.name = "Podium"
+	pod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(pod)
 	# v9.5 A2: the model's flat underside (1,600 vertices within 5 cm of its lowest point) lay exactly on
 	# the podium top and z-fought with it, which read as a jagged edge round the base; sunk 6 cm.
+	# 12-31 evening (owner: «سایه ی پلی ک وجود نداره»): the tower is a 45 m tall arch; the sun sits at
+	# 14 degrees in the west, so the model's own mesh threw a straight 170 m long, 18 m wide shadow band
+	# due east (x 21..196, z -9..9, measured from the model) across the east ring road and Azadi Street.
+	# From the road the tower is behind the player, so the band read as the shadow of a bridge that is
+	# not there (no road deck is built since ROAD_DECKS = false). The tower is out of the sun's shadow
+	# pass now: no ghost band and 48k fewer triangles in the shadow pass at the square.
 	var tower := _fit_model("res://assets/models/azadi_tower.glb", 45.0, base - 0.06, true)
+	for mi in tower.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tower.name = "TowerModel"
 	_whiten(tower)
 	root.add_child(tower)
